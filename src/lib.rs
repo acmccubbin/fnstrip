@@ -8,6 +8,11 @@
 // The browser build uses only the drawing code; the rest of the hardware side goes unused there.
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
+/// This fnstrip's version.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The `t1bridge` release this is built against: the tag in `Cargo.toml` (a test keeps them in step).
+pub const T1BRIDGE: &str = "v0.1.12";
+
 #[cfg(not(target_arch = "wasm32"))]
 mod brightness;
 #[cfg(not(target_arch = "wasm32"))]
@@ -19,9 +24,13 @@ mod demo_media;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod desktop_provider;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod doctor;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod extras;
 pub mod framebuffer;
 pub mod gesture;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod instance;
 pub mod intro;
 #[cfg(not(target_arch = "wasm32"))]
 mod live;
@@ -34,6 +43,10 @@ mod overlay_labels;
 pub mod overlay_state;
 #[cfg(target_arch = "wasm32")]
 pub mod page_feeds;
+#[cfg(not(target_arch = "wasm32"))]
+mod png;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod preview;
 #[cfg(not(target_arch = "wasm32"))]
 mod record;
 pub mod screensaver;
@@ -49,3 +62,15 @@ pub mod theme;
 pub mod touch_id_overlay;
 mod value_glyphs;
 mod wordmark;
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn t1bridge_version_matches_cargo_toml() {
+        let manifest = include_str!("../Cargo.toml");
+        assert!(
+            manifest.contains(&format!("tag = \"{}\"", super::T1BRIDGE)),
+            "update T1BRIDGE in src/lib.rs to the tag in Cargo.toml"
+        );
+    }
+}

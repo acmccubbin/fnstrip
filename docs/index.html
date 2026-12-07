@@ -264,6 +264,7 @@
         <div>
           <div class="code-head"><span>~/.config/fnstrip/config.toml</span><span class="actions"><button class="chip try-it" type="button">&uarr; Try it</button><button id="copy" class="chip" type="button">Copy</button><button id="download" class="chip primary" type="button">Download</button></span></div>
           <pre class="code generated" id="config" aria-live="polite"></pre>
+          <p class="muted small">To check a config before you use it (fnstrip 0.3.0 and later): <code>fnstrip --check config.toml</code> lists any mistakes by line, and <code>fnstrip --preview config.toml</code> draws its three rows into <code>fnstrip-preview.png</code> with the bar's own drawing code, no Touch Bar needed.</p>
         </div>
       </div>
     </div>
@@ -276,7 +277,7 @@
       <li>
         <h3>Get T1Bridge working</h3>
         <p>fnstrip draws the bar; <a href="https://github.com/standardagents/t1bridge">T1Bridge</a> talks to the hardware. Install it first and check its own bar shows up.</p>
-        <p class="muted">You also need Rust 1.88 or newer to build, and optionally <code>brightnessctl</code> (brightness sliders), PipeWire tools (mic and speaker spectra) and <code>ffmpeg</code> (camera).</p>
+        <p class="muted">You also need Rust 1.89 or newer to build, and optionally <code>brightnessctl</code> (brightness sliders), PipeWire tools (mic and speaker spectra) and <code>ffmpeg</code> (camera).</p>
       </li>
       <li>
         <h3>Build it and point T1Bridge at it</h3>
@@ -288,6 +289,7 @@ mkdir -p ~/.config/t1bridge
 ln -sfn ~/.local/bin/fnstrip ~/.config/t1bridge/renderer
 systemctl --user restart t1-touchbar.service</code></pre>
         <p class="muted">The link is T1Bridge's documented way to choose a renderer. fnstrip runs as you, as an ordinary process.</p>
+        <p>Or let fnstrip do steps 2 to 4: run <code>./target/release/fnstrip</code> in a terminal. Run by hand, it checks your setup, lists what's missing with full paths, and offers (asking each time) to install and link itself, write the default config, set up the desktop provider and restart the service. Packages it can't find are printed as commands for you to run.</p>
       </li>
       <li>
         <h3>Volume and media <span class="opt">optional</span></h3>
@@ -385,6 +387,7 @@ systemctl --user restart t1-touchbar.service</code></pre>
       <summary><h3>When something's off</h3></summary>
     <div class="table-wrap"><table>
       <tr><th>You see</th><th>Try</th></tr>
+      <tr><td>Anything</td><td>Run <code>fnstrip</code> in a terminal: it checks the setup and says what's missing and how to fix it. <code>fnstrip --check</code> does the same without questions.</td></tr>
       <tr><td>T1Bridge's own bar, not fnstrip</td><td>Check the link (<code>ls -l ~/.config/t1bridge/renderer</code>) and the log: <code>journalctl --user -u t1-touchbar.service -b</code>.</td></tr>
       <tr><td>A button or setting is missing</td><td>Its line has a mistake: the log names the line and says what's wrong.</td></tr>
       <tr><td>Volume or media do nothing</td><td>Set up a desktop provider (install step 3). Media keys need a player that supports MPRIS, which most do.</td></tr>

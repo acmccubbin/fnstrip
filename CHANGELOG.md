@@ -11,6 +11,29 @@ notes here say so.
 
 ## [Unreleased]
 
+### Added
+
+- Run by hand in a terminal, `fnstrip` checks your setup instead of drawing: T1Bridge's
+  service, the renderer link, which fnstrip is running (and whether it's older than the
+  installed one), your config's mistakes by line, the desktop provider, the tools it starts
+  and the sensors its meters read, each with its full path. It then offers, asking each
+  time, to install itself and link it, write the default config, set up the desktop
+  provider and restart the service. Missing packages are named for Arch, Debian/Ubuntu and
+  Fedora; nothing runs as root.
+- `fnstrip --check [config]`: the same report without questions, exit status 1 on a problem.
+- `fnstrip --preview [config] [-o file]`: a config's three rows drawn to a PNG, without the
+  Touch Bar.
+- `fnstrip --print-default-config`, for setups without the source.
+- `fnstrip --render`, to render from a terminal anyway (debugging).
+- At start, fnstrip logs what's missing to the journal, one line each, with the fix.
+- One renderer at a time: a lock in `$XDG_RUNTIME_DIR` makes a second fnstrip wait for the
+  first to exit.
+- Release binaries: each tagged release gets one static x86_64 binary and its checksum.
+
+### Changed
+
+- Building needs Rust 1.89 or newer (was 1.88), for the lock.
+
 ## [0.2.0] - 2026-11-11
 
 ### Added

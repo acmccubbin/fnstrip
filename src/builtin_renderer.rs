@@ -114,7 +114,7 @@ struct Settings {
 }
 
 /// Runs the built-in renderer and reconnects forever with capped backoff.
-pub fn run_forever(provider_path: Option<&Path>) {
+pub fn run_forever(provider_path: Option<&Path>) -> ! {
     let provider = provider_path.and_then(DesktopProvider::start);
     let config = Config::load();
     let settings = Settings {

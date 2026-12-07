@@ -1,0 +1,92 @@
+# Release binaries. Pushing a tag like v0.3.0 builds fnstrip as one static binary (it runs
+# on any x86_64 Linux, whatever the distro's C library), tests it, and publishes a GitHub
+# release with the binary and its SHA-256 checksum, its notes taken from CHANGELOG.md.
+# Run it by hand (Actions → Release → Run workflow) to build and test without publishing.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: build, test and publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      # Only the last step uses it, to create the release.
+      contents: write
+    env:
+      TARGET: x86_64-unknown-linux-musl
+    steps:
+      # Pinned to a commit, not a movable tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --target "$TARGET"
+          rustup default stable
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+      - name: Version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME doesn't match Cargo.toml's version $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - run: cargo test --locked
+      - name: Build
+        # T1Bridge's C helper is compiled with CC, so it must be musl's too.
+        env:
+          CC: musl-gcc
+        run: cargo build --release --locked --target "$TARGET"
+      - name: Check the binary
+        run: |
+          binary="target/$TARGET/release/fnstrip"
+          file "$binary"
+          file "$binary" | grep -q 'static' || { echo "::error::not a static binary"; exit 1; }
+          "$binary" --version
+          "$binary" --print-default-config | "$binary" --check /dev/stdin || true
+          "$binary" --preview -o preview.png
+          file preview.png | grep -q 'PNG image data, 2170 x 196'
+      - name: Package
+        run: |
+          mkdir dist
+          name="fnstrip-$VERSION-x86_64-linux"
+          cp "target/$TARGET/release/fnstrip" "dist/$name"
+          (cd dist && sha256sum "$name" > "$name.sha256")
+          # This version's section of the changelog.
+          awk -v version="$VERSION" '
+            $0 ~ "^## \\[" version "\\]" { keep = 1; next }
+            keep && /^## \[/ { exit }
+            keep { print }
+          ' CHANGELOG.md > notes.md
+          cat >> notes.md <<EOF
+
+          ## Install
+
+          Download \`$name\`, then run it in a terminal: it checks your setup, offers to
+          install itself as \`~/.local/bin/fnstrip\` and to write what's missing, and says what
+          to install for the rest.
+
+          \`\`\`sh
+          sha256sum -c $name.sha256
+          chmod +x $name
+          ./$name
+          \`\`\`
+          EOF
+          ls -l dist
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --verify-tag --title "fnstrip $VERSION" --notes-file notes.md

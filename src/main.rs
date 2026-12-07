@@ -1,47 +1,144 @@
 //! Touch Bar renderer selected via ~/.config/t1bridge/renderer.
 //! t1bridge's launcher falls back to its own built-in renderer if this process exits.
+//!
+//! t1bridge starts it with no arguments and no terminal: it renders. Run by hand in a
+//! terminal, it checks the setup instead (see `doctor`), so it never draws next to the
+//! renderer t1bridge is running.
 
 use std::env;
+use std::ffi::OsString;
+use std::io::{self, IsTerminal};
+use std::path::PathBuf;
+use std::process::ExitCode;
 
 use fnstrip::builtin_renderer;
+use fnstrip::config::{self, Config};
 use fnstrip::desktop_provider::{PROVIDER_ENVIRONMENT, resolve_provider_path};
+use fnstrip::doctor::{self, Mode};
+use fnstrip::{T1BRIDGE, VERSION, instance, preview};
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// The `t1bridge` release this is built against: the tag in `Cargo.toml` (a test keeps them in step).
-const T1BRIDGE: &str = "v0.1.12";
+const PREVIEW_FILE: &str = "fnstrip-preview.png";
 
-fn main() {
-    match env::args().nth(1).as_deref() {
+fn help() -> String {
+    format!(
+        "fnstrip {VERSION}: a Touch Bar renderer for T1 MacBook Pros, on T1Bridge {T1BRIDGE}.\n\n\
+         T1Bridge starts it through ~/.config/t1bridge/renderer. Run by hand in a terminal, it\n\
+         checks this machine instead, and offers to set up what's missing.\n\n\
+         Settings: ~/.config/fnstrip/config.toml (fnstrip --print-default-config explains them).\n\
+         Log: journalctl --user -u t1-touchbar.service\n\n\
+         Options:\n\
+         \x20 --check [CONFIG]          check this machine (and CONFIG instead of your config);\n\
+         \x20                           no questions, exits 1 if something's wrong\n\
+         \x20 --preview [CONFIG] [-o FILE]\n\
+         \x20                           draw the three rows of your config (or CONFIG) to a PNG\n\
+         \x20                           (default {PREVIEW_FILE}), without the Touch Bar\n\
+         \x20 --print-default-config    print the built-in default config, every setting explained\n\
+         \x20 --render                  render even in a terminal (for debugging, with T1Bridge's\n\
+         \x20                           own renderer stopped)\n\
+         \x20 -V, --version             print the version\n\
+         \x20 -h, --help                print this"
+    )
+}
+
+fn main() -> ExitCode {
+    let arguments: Vec<OsString> = env::args_os().skip(1).collect();
+    let first = arguments.first().and_then(|argument| argument.to_str());
+    match first {
         Some("--version" | "-V") => {
             println!("fnstrip {VERSION} (for T1Bridge {T1BRIDGE})");
-            return;
+            ExitCode::SUCCESS
         }
         Some("--help" | "-h") => {
-            println!(
-                "fnstrip {VERSION}: a Touch Bar renderer for T1 MacBook Pros, on T1Bridge {T1BRIDGE}.\n\n\
-                 T1Bridge starts it through ~/.config/t1bridge/renderer; it isn't run by hand.\n\
-                 Settings: ~/.config/fnstrip/config.toml (see config/default.toml).\n\
-                 Log: journalctl --user -u t1-touchbar.service\n\n\
-                 Options:\n  -V, --version  print the version\n  -h, --help     print this"
-            );
-            return;
+            println!("{}", help());
+            ExitCode::SUCCESS
         }
-        _ => {}
+        Some("--print-default-config") => {
+            print!("{}", config::DEFAULT_CONFIG);
+            ExitCode::SUCCESS
+        }
+        Some("--check") => {
+            let given = arguments.get(1).map(PathBuf::from);
+            if arguments.len() > 2 {
+                return usage("--check takes at most one config file");
+            }
+            if doctor::run(Mode::Report, given.as_deref()) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Some("--preview") => preview_command(&arguments[1..]),
+        Some("--render") if arguments.len() == 1 => render(),
+        None if io::stdin().is_terminal() => {
+            let _ = doctor::run(Mode::Interactive, None);
+            ExitCode::SUCCESS
+        }
+        None => render(),
+        Some(_) => usage(&format!(
+            "unknown option {}",
+            arguments[0].to_string_lossy()
+        )),
     }
+}
+
+fn usage(message: &str) -> ExitCode {
+    eprintln!("fnstrip: {message}; see fnstrip --help");
+    ExitCode::from(2)
+}
+
+fn preview_command(arguments: &[OsString]) -> ExitCode {
+    let mut given = None;
+    let mut output = None;
+    let mut rest = arguments.iter();
+    while let Some(argument) = rest.next() {
+        if argument == "-o" {
+            let Some(path) = rest.next() else {
+                return usage("-o needs a file name");
+            };
+            output = Some(PathBuf::from(path));
+        } else if given.is_none() {
+            given = Some(PathBuf::from(argument));
+        } else {
+            return usage("--preview takes one config file");
+        }
+    }
+    let config = match given.as_ref() {
+        Some(path) => match std::fs::read_to_string(path) {
+            Ok(text) => {
+                let (config, problems) = Config::parse(&text);
+                for problem in problems {
+                    eprintln!("fnstrip: {}: {problem}; skipped", path.display());
+                }
+                config
+            }
+            Err(error) => {
+                eprintln!("fnstrip: {}: {error}", path.display());
+                return ExitCode::FAILURE;
+            }
+        },
+        // Your config, or the built-in default; its mistakes are reported as it's read.
+        None => Config::load(),
+    };
+    let output = output.unwrap_or_else(|| PathBuf::from(PREVIEW_FILE));
+    match preview::write(&config, &output) {
+        Ok(()) => {
+            println!("fnstrip: wrote {}", output.display());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("fnstrip: {}: {error}", output.display());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn render() -> ExitCode {
     eprintln!("fnstrip {VERSION} starting (for T1Bridge {T1BRIDGE})");
+    // Never two renderers at once: wait while another one runs.
+    let _instance = instance::acquire(VERSION);
+    // What's missing on this machine, one line each, in the journal.
+    let _ = doctor::run(Mode::Startup, None);
     let provider_value = env::var_os(PROVIDER_ENVIRONMENT);
     let provider_path = resolve_provider_path(provider_value.as_deref());
     builtin_renderer::run_forever(provider_path.as_deref());
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn t1bridge_version_matches_cargo_toml() {
-        let manifest = include_str!("../Cargo.toml");
-        assert!(
-            manifest.contains(&format!("tag = \"{}\"", super::T1BRIDGE)),
-            "update T1BRIDGE in src/main.rs to the tag in Cargo.toml"
-        );
-    }
 }

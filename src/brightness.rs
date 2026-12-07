@@ -18,7 +18,7 @@ pub enum Light {
 }
 
 impl Light {
-    fn device(self) -> Option<PathBuf> {
+    pub(crate) fn device(self) -> Option<PathBuf> {
         let (class, wanted): (&str, fn(&str) -> bool) = match self {
             Self::Display => ("/sys/class/backlight", |_| true),
             Self::Keyboard => ("/sys/class/leds", |name| name.ends_with("kbd_backlight")),

@@ -838,6 +838,19 @@ fn parse_battery(values: &str, mains: bool) -> Option<Battery> {
     })
 }
 
+/// What `fnstrip --check` reports: the temperature sensor's file, how many fans, and the
+/// first battery's name, each found the way the meters find them.
+pub(crate) fn sensors() -> (Option<PathBuf>, usize, Option<String>) {
+    let battery = supplies()
+        .find(|values| field(values, "TYPE") == Some("Battery"))
+        .and_then(|values| field(&values, "NAME").map(str::to_owned));
+    (
+        find_package_sensor().map(|(path, _)| path),
+        find_fans().len(),
+        battery,
+    )
+}
+
 /// Every power supply's `uevent` text.
 fn supplies() -> impl Iterator<Item = String> {
     fs::read_dir(POWER_SUPPLIES)

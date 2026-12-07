@@ -1,0 +1,1313 @@
+//! Checks what fnstrip needs on this machine: t1bridge, the renderer link, the config, the
+//! desktop provider, the tools it starts and the sensors its meters read.
+//!
+//! - `fnstrip` run in a terminal: the full report, then offers (each asked first, y/N) to
+//!   write what's missing in your home folder, and to restart the service. It never
+//!   replaces a file of yours, except the installed fnstrip binary, and only when asked.
+//!   Anything that needs root (packages, kernel modules) is printed for you to run.
+//! - `fnstrip --check [config]`: the same report without questions; exits 1 on a problem.
+//! - At renderer start: the problems only, one line each, in the journal.
+
+use std::env;
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, OpenOptions};
+use std::io::{self, BufRead, IsTerminal, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use crate::brightness::Light;
+use crate::config::{self, Config, ConfigError};
+use crate::desktop_provider::{PROVIDER_ENVIRONMENT, resolve_provider_path};
+use crate::instance;
+use crate::live::CAMERA_DEVICE;
+use crate::meters;
+use crate::stock_slice::ExtraIcon;
+
+const SERVICE: &str = "t1-touchbar.service";
+const T1BRIDGE_URL: &str = "https://github.com/standardagents/t1bridge";
+const PROVIDER_SCRIPT: &str = include_str!("../contrib/desktop-provider/fnstrip-desktop-provider");
+const PROVIDER_NAME: &str = "fnstrip-desktop-provider";
+const DROP_IN_NAME: &str = "fnstrip-provider.conf";
+const DROP_IN: &str =
+    "[Service]\nEnvironment=T1BRIDGE_DESKTOP_PROVIDER=%h/.local/bin/fnstrip-desktop-provider\n";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Mode {
+    /// `fnstrip` in a terminal: report, then offer to fix.
+    Interactive,
+    /// `fnstrip --check`: report only.
+    Report,
+    /// The renderer starting: problems only, to the journal.
+    Startup,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Level {
+    Good,
+    Note,
+    Problem,
+}
+
+#[derive(Debug)]
+enum Fix {
+    /// Something fnstrip can do, once you say yes.
+    Offer { question: String, steps: Vec<Step> },
+    /// A command for you to run.
+    Tell(String),
+}
+
+#[derive(Debug)]
+enum Step {
+    /// A new file (never replaces one).
+    Write {
+        path: PathBuf,
+        text: &'static str,
+        executable: bool,
+    },
+    /// This fnstrip binary, copied to `to` (replacing it: a new file, so a running copy
+    /// keeps going until it restarts).
+    InstallSelf { to: PathBuf },
+    /// A new symlink.
+    Link { path: PathBuf, target: PathBuf },
+}
+
+#[derive(Debug)]
+struct Finding {
+    level: Level,
+    text: String,
+    fix: Option<Fix>,
+}
+
+struct Section {
+    title: &'static str,
+    findings: Vec<Finding>,
+}
+
+/// A command fnstrip starts, and the package it comes in.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Tool {
+    command: &'static str,
+    /// Arch, Debian/Ubuntu, Fedora.
+    packages: [&'static str; 3],
+}
+
+const BRIGHTNESSCTL: Tool = Tool {
+    command: "brightnessctl",
+    packages: ["brightnessctl", "brightnessctl", "brightnessctl"],
+};
+const PW_RECORD: Tool = Tool {
+    command: "pw-record",
+    packages: ["pipewire", "pipewire-bin", "pipewire-utils"],
+};
+const WPCTL: Tool = Tool {
+    command: "wpctl",
+    packages: ["wireplumber", "wireplumber", "wireplumber"],
+};
+const BUSCTL: Tool = Tool {
+    command: "busctl",
+    packages: ["systemd", "systemd", "systemd"],
+};
+const DBUS_MONITOR: Tool = Tool {
+    command: "dbus-monitor",
+    packages: ["dbus", "dbus", "dbus-tools"],
+};
+const FFMPEG: Tool = Tool {
+    command: "ffmpeg",
+    packages: ["ffmpeg", "ffmpeg", "ffmpeg-free"],
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Distro {
+    Arch,
+    Debian,
+    Fedora,
+    Other,
+}
+
+impl Distro {
+    fn detect() -> Self {
+        Self::from_os_release(&fs::read_to_string("/etc/os-release").unwrap_or_default())
+    }
+
+    fn from_os_release(text: &str) -> Self {
+        let mut ids = Vec::new();
+        for line in text.lines() {
+            if let Some(value) = line
+                .strip_prefix("ID=")
+                .or_else(|| line.strip_prefix("ID_LIKE="))
+            {
+                ids.extend(
+                    value
+                        .trim_matches('"')
+                        .split_whitespace()
+                        .map(str::to_owned),
+                );
+            }
+        }
+        let has = |names: &[&str]| ids.iter().any(|id| names.contains(&id.as_str()));
+        if has(&["arch", "archarm", "manjaro", "endeavouros"]) {
+            Self::Arch
+        } else if has(&["debian", "ubuntu"]) {
+            Self::Debian
+        } else if has(&["fedora", "rhel", "centos"]) {
+            Self::Fedora
+        } else {
+            Self::Other
+        }
+    }
+
+    /// The command that installs `tools`' packages, or just the package names.
+    fn install_command(self, tools: &[Tool]) -> String {
+        let column = match self {
+            Self::Arch | Self::Other => 0,
+            Self::Debian => 1,
+            Self::Fedora => 2,
+        };
+        let mut packages: Vec<&str> = tools.iter().map(|tool| tool.packages[column]).collect();
+        packages.sort_unstable();
+        packages.dedup();
+        let packages = packages.join(" ");
+        match self {
+            Self::Arch => format!("sudo pacman -S --needed {packages}"),
+            Self::Debian => format!("sudo apt install {packages}"),
+            Self::Fedora => format!("sudo dnf install {packages}"),
+            Self::Other => format!("install these with your package manager: {packages}"),
+        }
+    }
+}
+
+/// What `systemctl --user show` says about t1bridge's service.
+#[derive(Debug, Default)]
+struct Service {
+    load_state: String,
+    active_state: String,
+    main_pid: u32,
+    environment: Vec<(String, String)>,
+}
+
+impl Service {
+    fn query() -> Option<Self> {
+        let output = Command::new("systemctl")
+            .args(["--user", "show", "-p", "LoadState", "-p", "ActiveState"])
+            .args(["-p", "MainPID", "-p", "Environment", SERVICE])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        output
+            .status
+            .success()
+            .then(|| Self::parse(&String::from_utf8_lossy(&output.stdout)))
+    }
+
+    fn parse(text: &str) -> Self {
+        let mut service = Self::default();
+        for line in text.lines() {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            match key {
+                "LoadState" => value.clone_into(&mut service.load_state),
+                "ActiveState" => value.clone_into(&mut service.active_state),
+                "MainPID" => service.main_pid = value.parse().unwrap_or(0),
+                "Environment" => {
+                    service.environment = split_words(value)
+                        .into_iter()
+                        .filter_map(|word| {
+                            let (name, value) = word.split_once('=')?;
+                            Some((name.to_owned(), value.to_owned()))
+                        })
+                        .collect();
+                }
+                _ => {}
+            }
+        }
+        service
+    }
+
+    fn variable(&self, name: &str) -> Option<&str> {
+        self.environment
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    fn found(&self) -> bool {
+        !self.load_state.is_empty() && self.load_state != "not-found"
+    }
+}
+
+/// systemd's `Environment=` list: words split at spaces, a word in double quotes kept whole.
+fn split_words(text: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let (mut quoted, mut started) = (false, false);
+    let mut characters = text.chars();
+    while let Some(character) = characters.next() {
+        match character {
+            '"' => {
+                quoted = !quoted;
+                started = true;
+            }
+            '\\' if quoted => word.extend(characters.next()),
+            ' ' if !quoted => {
+                if started {
+                    words.push(std::mem::take(&mut word));
+                    started = false;
+                }
+            }
+            _ => {
+                word.push(character);
+                started = true;
+            }
+        }
+    }
+    if started {
+        words.push(word);
+    }
+    words
+}
+
+/// Everything the checks look at, found once.
+struct Machine {
+    mode: Mode,
+    home: Option<PathBuf>,
+    config_home: Option<PathBuf>,
+    this: Option<PathBuf>,
+    /// Where tools are looked up: the service's `PATH`, else ours.
+    search: OsString,
+    /// None at startup (we are the service) or without systemd.
+    service: Option<Service>,
+    /// The desktop provider setting the renderer gets.
+    provider: Option<OsString>,
+    distro: Distro,
+    /// Commands that were missing, for the install line at the end.
+    missing: Vec<Tool>,
+    /// A drop-in exists or was written that the service hasn't loaded.
+    needs_reload: bool,
+    /// The running renderer is out of date.
+    needs_restart: bool,
+}
+
+impl Machine {
+    fn find(mode: Mode) -> Self {
+        let home = env::var_os("HOME")
+            .filter(|home| !home.is_empty())
+            .map(PathBuf::from);
+        let config_home = env::var_os("XDG_CONFIG_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| home.as_ref().map(|home| home.join(".config")));
+        let service = (mode != Mode::Startup).then(Service::query).flatten();
+        let (search, provider) = match service.as_ref() {
+            Some(service) => (
+                service
+                    .variable("PATH")
+                    .map_or_else(|| env::var_os("PATH").unwrap_or_default(), OsString::from),
+                service.variable(PROVIDER_ENVIRONMENT).map(OsString::from),
+            ),
+            None => (
+                env::var_os("PATH").unwrap_or_default(),
+                env::var_os(PROVIDER_ENVIRONMENT),
+            ),
+        };
+        Self {
+            mode,
+            home,
+            config_home,
+            this: env::current_exe().ok(),
+            search,
+            service,
+            provider,
+            distro: Distro::detect(),
+            missing: Vec::new(),
+            needs_reload: false,
+            needs_restart: false,
+        }
+    }
+
+    fn bin_dir(&self) -> Option<PathBuf> {
+        self.home.as_ref().map(|home| home.join(".local/bin"))
+    }
+
+    fn installed(&self) -> Option<PathBuf> {
+        self.bin_dir().map(|bin| bin.join("fnstrip"))
+    }
+
+    fn renderer_link(&self) -> Option<PathBuf> {
+        self.config_home
+            .as_ref()
+            .map(|config| config.join("t1bridge/renderer"))
+    }
+
+    fn drop_in(&self) -> Option<PathBuf> {
+        self.config_home.as_ref().map(|config| {
+            config
+                .join("systemd/user")
+                .join(format!("{SERVICE}.d"))
+                .join(DROP_IN_NAME)
+        })
+    }
+
+    /// Whether `tool` is on the search path; if not, remembers it for the install line.
+    fn has(&mut self, tool: Tool) -> bool {
+        let found = find_command(&self.search, tool.command).is_some();
+        if !found && !self.missing.contains(&tool) {
+            self.missing.push(tool);
+        }
+        found
+    }
+
+    /// How a startup line points to the full report.
+    fn in_a_terminal(&self) -> String {
+        let program = self
+            .this
+            .as_deref()
+            .map_or_else(|| "fnstrip".to_owned(), |path| path.display().to_string());
+        format!("run {program} in a terminal to set this up")
+    }
+}
+
+/// `name` on `search` (a `PATH`), if it's an executable file.
+fn find_command(search: &OsStr, name: &str) -> Option<PathBuf> {
+    env::split_paths(search)
+        .map(|directory| directory.join(name))
+        .find(|path| {
+            fs::metadata(path).is_ok_and(|metadata| {
+                metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+            })
+        })
+}
+
+fn finding(level: Level, text: impl Into<String>) -> Finding {
+    Finding {
+        level,
+        text: text.into(),
+        fix: None,
+    }
+}
+
+fn good(text: impl Into<String>) -> Finding {
+    finding(Level::Good, text)
+}
+
+fn note(text: impl Into<String>) -> Finding {
+    finding(Level::Note, text)
+}
+
+fn problem(text: impl Into<String>) -> Finding {
+    finding(Level::Problem, text)
+}
+
+impl Finding {
+    fn tell(mut self, command: impl Into<String>) -> Self {
+        self.fix = Some(Fix::Tell(command.into()));
+        self
+    }
+
+    fn offer(mut self, question: impl Into<String>, steps: Vec<Step>) -> Self {
+        self.fix = Some(Fix::Offer {
+            question: question.into(),
+            steps,
+        });
+        self
+    }
+}
+
+// ---- The checks --------------------------------------------------------------------------
+
+fn check_t1bridge(machine: &mut Machine) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    match machine.service.as_ref() {
+        None => findings.push(note(format!(
+            "couldn't ask systemd about {SERVICE} (systemctl --user failed)"
+        ))),
+        Some(service) if !service.found() => findings.push(
+            problem(format!("{SERVICE} not found: install T1Bridge first"))
+                .tell(format!("see {T1BRIDGE_URL}")),
+        ),
+        Some(service) if service.active_state != "active" => findings.push(
+            problem(format!("{SERVICE} is {}", service.active_state))
+                .tell(format!("systemctl --user enable --now {SERVICE}")),
+        ),
+        Some(_) => findings.push(good(format!("{SERVICE} is running"))),
+    }
+    findings.push(check_renderer_link(machine));
+    findings.extend(check_running(machine));
+    findings
+}
+
+/// The fnstrip binary to link to: the installed one if it's this one, else this one
+/// installed first.
+fn install_steps(machine: &Machine, link: &Path) -> Option<(String, Vec<Step>)> {
+    let this = machine.this.clone()?;
+    let installed = machine.installed()?;
+    let link_step = Step::Link {
+        path: link.to_owned(),
+        target: installed.clone(),
+    };
+    if same_file(&this, &installed) || same_contents(&this, &installed) {
+        return Some((
+            format!("Link {} to {}?", link.display(), installed.display()),
+            vec![link_step],
+        ));
+    }
+    let replacing = if installed.exists() {
+        ", replacing it"
+    } else {
+        ""
+    };
+    Some((
+        format!(
+            "Install this fnstrip as {}{replacing}, and link {} to it?",
+            installed.display(),
+            link.display()
+        ),
+        vec![Step::InstallSelf { to: installed }, link_step],
+    ))
+}
+
+fn check_renderer_link(machine: &Machine) -> Finding {
+    let Some(link) = machine.renderer_link() else {
+        return problem("no HOME: can't find ~/.config/t1bridge/renderer");
+    };
+    let Ok(metadata) = fs::symlink_metadata(&link) else {
+        let finding = problem(format!(
+            "{} isn't set: T1Bridge draws its built-in bar, not fnstrip",
+            link.display()
+        ));
+        return match install_steps(machine, &link) {
+            Some((question, steps)) => finding.offer(question, steps),
+            None => finding,
+        };
+    };
+    let Ok(target) = fs::canonicalize(&link) else {
+        let shown = fs::read_link(&link).unwrap_or_default();
+        return problem(format!(
+            "{} points to {}, which doesn't exist: T1Bridge falls back to its built-in bar",
+            link.display(),
+            shown.display()
+        ))
+        .tell(format!(
+            "ln -sfn {} {}",
+            machine
+                .installed()
+                .unwrap_or_else(|| PathBuf::from("~/.local/bin/fnstrip"))
+                .display(),
+            link.display()
+        ));
+    };
+    let shown = if metadata.file_type().is_symlink() {
+        format!("{} → {}", link.display(), target.display())
+    } else {
+        link.display().to_string()
+    };
+    if !is_fnstrip(&target, machine.this.as_deref()) {
+        return note(format!(
+            "{shown}: another renderer, so fnstrip isn't in use"
+        ))
+        .tell(format!(
+            "to use fnstrip: ln -sfn {} {}",
+            machine
+                .installed()
+                .unwrap_or_else(|| PathBuf::from("~/.local/bin/fnstrip"))
+                .display(),
+            link.display()
+        ));
+    }
+    // Run from somewhere else (a new download or build): offer to install it.
+    if let Some(this) = machine.this.as_deref()
+        && !same_file(this, &target)
+        && !same_contents(this, &target)
+    {
+        let finding = note(format!(
+            "renderer: {shown}, a different build from this one ({})",
+            this.display()
+        ));
+        if machine
+            .installed()
+            .is_some_and(|installed| same_file(&installed, &target))
+        {
+            return finding.offer(
+                format!(
+                    "Install this fnstrip ({}) as {}, replacing it?",
+                    env!("CARGO_PKG_VERSION"),
+                    target.display()
+                ),
+                vec![Step::InstallSelf { to: target }],
+            );
+        }
+        return finding;
+    }
+    good(format!("renderer: {shown}"))
+}
+
+/// The binary is fnstrip: named so, or the same file as this one.
+fn is_fnstrip(path: &Path, this: Option<&Path>) -> bool {
+    path.file_name()
+        .and_then(OsStr::to_str)
+        .is_some_and(|name| name.starts_with("fnstrip"))
+        || this.is_some_and(|this| same_file(this, path))
+}
+
+fn same_file(first: &Path, second: &Path) -> bool {
+    match (fs::canonicalize(first), fs::canonicalize(second)) {
+        (Ok(first), Ok(second)) => first == second,
+        _ => false,
+    }
+}
+
+fn same_contents(first: &Path, second: &Path) -> bool {
+    match (fs::read(first), fs::read(second)) {
+        (Ok(first), Ok(second)) => first == second,
+        _ => false,
+    }
+}
+
+/// The renderer t1bridge is running: the lock's holder, else the service's child process.
+fn check_running(machine: &mut Machine) -> Option<Finding> {
+    let service = machine.service.as_ref().filter(|service| service.found())?;
+    let holder = instance::holder();
+    let pid = holder
+        .as_ref()
+        .map(|holder| holder.pid)
+        .or_else(|| children(service.main_pid).into_iter().next());
+    let Some(pid) = pid else {
+        if service.active_state != "active" {
+            return None;
+        }
+        let set = machine
+            .renderer_link()
+            .and_then(|link| fs::canonicalize(link).ok())
+            .is_some_and(|target| is_fnstrip(&target, machine.this.as_deref()));
+        return Some(if set {
+            problem(
+                "fnstrip is set as the renderer but isn't running: T1Bridge fell back to its \
+                 built-in bar (or the service needs a restart)",
+            )
+            .tell(format!("journalctl --user -u {SERVICE} -b | grep fnstrip"))
+        } else {
+            note("T1Bridge is drawing its built-in bar")
+        });
+    };
+    let exe = fs::read_link(format!("/proc/{pid}/exe")).unwrap_or_default();
+    let exe = exe.to_string_lossy();
+    let (exe, replaced) = match exe.strip_suffix(" (deleted)") {
+        Some(exe) => (exe.to_owned(), true),
+        None => (exe.into_owned(), false),
+    };
+    let what = match holder {
+        Some(holder) => format!("fnstrip {}", holder.version),
+        None if is_fnstrip(Path::new(&exe), None) => {
+            "fnstrip (0.2.0 or older: it records no version)".to_owned()
+        }
+        None => format!("another renderer ({exe})"),
+    };
+    if replaced {
+        machine.needs_restart = true;
+        return Some(problem(format!(
+            "running: {what}, PID {pid}, but {exe} was replaced since it started: restart to \
+             run the new one"
+        )));
+    }
+    Some(good(format!("running: {what}, PID {pid}, {exe}")))
+}
+
+/// A process's children, from every one of its threads.
+fn children(pid: u32) -> Vec<u32> {
+    if pid == 0 {
+        return Vec::new();
+    }
+    let Ok(tasks) = fs::read_dir(format!("/proc/{pid}/task")) else {
+        return Vec::new();
+    };
+    tasks
+        .flatten()
+        .filter_map(|task| fs::read_to_string(task.path().join("children")).ok())
+        .flat_map(|text| {
+            text.split_whitespace()
+                .filter_map(|pid| pid.parse().ok())
+                .collect::<Vec<u32>>()
+        })
+        .collect()
+}
+
+/// The config: where it is, what's wrong in it, and the buttons it makes.
+fn check_config(machine: &Machine, given: Option<&Path>) -> (Vec<Finding>, Config) {
+    let path = given.map(Path::to_owned).or_else(config::config_path);
+    let Some(path) = path else {
+        return (
+            vec![note("no HOME: using the built-in default config")],
+            Config::default_config(),
+        );
+    };
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound && given.is_none() => {
+            let finding = note(format!(
+                "{} doesn't exist: using the built-in default",
+                path.display()
+            ));
+            let finding = if machine.mode == Mode::Interactive {
+                finding.offer(
+                    format!(
+                        "Write the default config, with every setting explained, to {}?",
+                        path.display()
+                    ),
+                    vec![Step::Write {
+                        path: path.clone(),
+                        text: config::DEFAULT_CONFIG,
+                        executable: false,
+                    }],
+                )
+            } else {
+                finding.tell(format!(
+                    "to make your own: fnstrip --print-default-config > {}",
+                    path.display()
+                ))
+            };
+            return (vec![finding], Config::default_config());
+        }
+        Err(error) => {
+            return (
+                vec![problem(format!(
+                    "{}: {error}: using the built-in default",
+                    path.display()
+                ))],
+                Config::default_config(),
+            );
+        }
+    };
+    let (config, problems) = Config::parse(&text);
+    let mut findings = vec![if problems.is_empty() {
+        good(format!("{}: {}", path.display(), summary(&config)))
+    } else {
+        note(format!(
+            "{}: {} (the lines below are skipped)",
+            path.display(),
+            summary(&config)
+        ))
+    }];
+    findings.extend(
+        problems
+            .iter()
+            .map(|ConfigError { line, message }| problem(format!("line {line}: {message}"))),
+    );
+    (findings, config)
+}
+
+fn summary(config: &Config) -> String {
+    let names: Vec<&str> = config.extras.iter().map(|extra| name(extra.icon)).collect();
+    let row = if config.function_row_first {
+        "F-keys first"
+    } else {
+        "controls first"
+    };
+    if names.is_empty() {
+        format!("{row}, no extras buttons")
+    } else {
+        format!("{row}, extras: {}", names.join(", "))
+    }
+}
+
+fn name(icon: ExtraIcon) -> &'static str {
+    ExtraIcon::NAMES
+        .into_iter()
+        .find(|name| ExtraIcon::from_name(name) == Some(icon))
+        .unwrap_or("?")
+}
+
+fn check_controls(machine: &mut Machine) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    let brightnessctl = machine.has(BRIGHTNESSCTL);
+    for (light, what, missing) in [
+        (
+            Light::Display,
+            "display brightness",
+            "no /sys/class/backlight device: the brightness slider can't show or set the level",
+        ),
+        (
+            Light::Keyboard,
+            "keyboard backlight",
+            "no *kbd_backlight device in /sys/class/leds: the keyboard slider can't show or set \
+             the level",
+        ),
+    ] {
+        findings.push(match light.device() {
+            Some(device) if brightnessctl => good(format!("{what}: {}", device.display())),
+            Some(device) => problem(format!(
+                "{what}: {}, but brightnessctl isn't installed, so its slider can't set it",
+                device.display()
+            )),
+            None => note(missing),
+        });
+    }
+    findings.push(check_provider(machine));
+    let (busctl, dbus_monitor) = (machine.has(BUSCTL), machine.has(DBUS_MONITOR));
+    if !(busctl && dbus_monitor) {
+        findings.push(note(
+            "busctl or dbus-monitor missing: play/pause won't light up while something plays",
+        ));
+    }
+    if !machine.has(PW_RECORD) {
+        findings.push(note(
+            "pw-record (PipeWire) missing: no spectrum on play/pause while something plays",
+        ));
+    }
+    findings
+}
+
+fn check_provider(machine: &mut Machine) -> Finding {
+    match machine.provider.clone() {
+        Some(value) => match resolve_provider_path(Some(&value)) {
+            Some(path) => {
+                let ours = path.file_name() == Some(OsStr::new(PROVIDER_NAME));
+                let (wpctl, busctl) = (machine.has(WPCTL), machine.has(BUSCTL));
+                if ours && !(wpctl && busctl) {
+                    problem(format!(
+                        "desktop provider: {}, but it needs wpctl (volume, mute) and busctl \
+                         (media)",
+                        path.display()
+                    ))
+                } else {
+                    good(format!("desktop provider: {}", path.display()))
+                }
+            }
+            None => problem(format!(
+                "desktop provider {} is missing, not executable or not an absolute path: \
+                 volume, mute and media buttons are hidden",
+                Path::new(&value).display()
+            )),
+        },
+        None => missing_provider(machine),
+    }
+}
+
+fn missing_provider(machine: &mut Machine) -> Finding {
+    let finding = problem("no desktop provider: volume, mute and media buttons are hidden");
+    if machine.mode == Mode::Startup {
+        let hint = machine.in_a_terminal();
+        return finding.tell(hint);
+    }
+    let (Some(bin), Some(drop_in)) = (machine.bin_dir(), machine.drop_in()) else {
+        return finding;
+    };
+    if drop_in.exists() {
+        // Written, but the service hasn't read it since.
+        machine.needs_reload = true;
+        return note(format!(
+            "desktop provider: set in {}, which the service hasn't loaded yet",
+            drop_in.display()
+        ));
+    }
+    // The provider needs these; missing ones go on the install line.
+    let _ = (machine.has(WPCTL), machine.has(BUSCTL));
+    let script = bin.join(PROVIDER_NAME);
+    let mut steps = Vec::new();
+    if !script.exists() {
+        steps.push(Step::Write {
+            path: script.clone(),
+            text: PROVIDER_SCRIPT,
+            executable: true,
+        });
+    }
+    steps.push(Step::Write {
+        path: drop_in.clone(),
+        text: DROP_IN,
+        executable: false,
+    });
+    finding.offer(
+        format!(
+            "Set up fnstrip's desktop provider ({}, volume through wpctl and media through \
+             busctl), in {}?",
+            script.display(),
+            drop_in.display()
+        ),
+        steps,
+    )
+}
+
+fn check_extras(machine: &mut Machine, config: &Config) -> Vec<Finding> {
+    let icons: Vec<ExtraIcon> = config.extras.iter().map(|extra| extra.icon).collect();
+    if icons.is_empty() {
+        return vec![note("no extras buttons in the config")];
+    }
+    let (temperature, fans, battery) = meters::sensors();
+    let mut findings = Vec::new();
+    let mut seen = Vec::new();
+    for icon in icons {
+        if seen.contains(&icon) {
+            continue;
+        }
+        seen.push(icon);
+        let found = match icon {
+            ExtraIcon::Camera => {
+                let device = Path::new(CAMERA_DEVICE).exists();
+                if !machine.has(FFMPEG) {
+                    problem(
+                        "camera: ffmpeg isn't installed, so a lit camera button shows no picture",
+                    )
+                } else if device {
+                    good("camera: the T1 camera and ffmpeg")
+                } else {
+                    problem(format!("camera: {CAMERA_DEVICE} not found"))
+                }
+            }
+            ExtraIcon::Mic => {
+                if machine.has(PW_RECORD) {
+                    good("mic: pw-record (PipeWire)")
+                } else {
+                    problem("mic: pw-record (PipeWire) isn't installed, so no spectrum")
+                }
+            }
+            ExtraIcon::Temperature => match &temperature {
+                Some(path) => good(format!("temp: {}", path.display())),
+                None => {
+                    problem("temp: no CPU sensor (the coretemp driver), so the meter stays empty")
+                        .tell("sudo modprobe coretemp")
+                }
+            },
+            ExtraIcon::Fan => {
+                if fans > 0 {
+                    good(format!("fan: {fans} fans (applesmc)"))
+                } else {
+                    problem("fan: no fans found (the applesmc driver), so the meter stays empty")
+                        .tell("sudo modprobe applesmc")
+                }
+            }
+            ExtraIcon::Battery => match &battery {
+                Some(name) => good(format!("battery: {name}")),
+                None => note("battery: none found in /sys/class/power_supply"),
+            },
+            // Your own commands; the kernel's counters.
+            ExtraIcon::Vpn
+            | ExtraIcon::Cpu
+            | ExtraIcon::Memory
+            | ExtraIcon::Disk
+            | ExtraIcon::Network => continue,
+        };
+        findings.push(found);
+    }
+    findings
+}
+
+// ---- Running it ------------------------------------------------------------------------------
+
+/// Runs the checks in `mode`, with the config at `given` instead of the user's (`--check
+/// <file>`). Returns whether everything needed was found.
+#[must_use]
+pub fn run(mode: Mode, given: Option<&Path>) -> bool {
+    let mut machine = Machine::find(mode);
+    let mut sections = Vec::new();
+    if mode != Mode::Startup {
+        sections.push(Section {
+            title: "T1Bridge",
+            findings: check_t1bridge(&mut machine),
+        });
+    }
+    // At startup the config's mistakes are already logged as it's read.
+    let (findings, config) = check_config(&machine, given);
+    if mode != Mode::Startup {
+        sections.push(Section {
+            title: "Config",
+            findings,
+        });
+    }
+    sections.push(Section {
+        title: "Controls row",
+        findings: check_controls(&mut machine),
+    });
+    sections.push(Section {
+        title: "Extras row",
+        findings: check_extras(&mut machine, &config),
+    });
+    if !machine.missing.is_empty() {
+        let command = machine.distro.install_command(&machine.missing);
+        let names: Vec<&str> = machine.missing.iter().map(|tool| tool.command).collect();
+        sections.push(Section {
+            title: "To install",
+            findings: vec![note(format!("missing: {}", names.join(", "))).tell(command)],
+        });
+    }
+    let all_good = sections
+        .iter()
+        .flat_map(|section| &section.findings)
+        .all(|finding| finding.level != Level::Problem);
+    match mode {
+        Mode::Startup => log(&machine, &sections),
+        Mode::Report | Mode::Interactive => {
+            print(&sections, mode);
+            if mode == Mode::Interactive {
+                fix(&mut machine, sections);
+            } else if machine.needs_reload || machine.needs_restart {
+                let reload = if machine.needs_reload {
+                    "systemctl --user daemon-reload && "
+                } else {
+                    ""
+                };
+                println!("\nTo apply: {reload}systemctl --user restart {SERVICE}");
+            }
+        }
+    }
+    all_good
+}
+
+fn log(machine: &Machine, sections: &[Section]) {
+    for line in startup_lines(machine, sections) {
+        eprintln!("{line}");
+    }
+}
+
+/// What the renderer logs at start: each problem or note, with its fix, then where the
+/// full report is; nothing when all is well.
+fn startup_lines(machine: &Machine, sections: &[Section]) -> Vec<String> {
+    let mut lines: Vec<String> = sections
+        .iter()
+        .flat_map(|section| &section.findings)
+        .filter(|finding| finding.level != Level::Good)
+        .map(|finding| {
+            let fix = match &finding.fix {
+                Some(Fix::Tell(command)) => format!("; {command}"),
+                Some(Fix::Offer { .. }) => format!("; {}", machine.in_a_terminal()),
+                None => String::new(),
+            };
+            format!("fnstrip: check: {}{fix}", finding.text)
+        })
+        .collect();
+    if !lines.is_empty() {
+        lines.push(format!(
+            "fnstrip: check: for the full report, run {} --check",
+            machine
+                .this
+                .as_deref()
+                .map_or_else(|| "fnstrip".to_owned(), |path| path.display().to_string())
+        ));
+    }
+    lines
+}
+
+struct Style {
+    on: bool,
+}
+
+impl Style {
+    fn paint(&self, code: &str, text: &str) -> String {
+        if self.on {
+            format!("\x1b[{code}m{text}\x1b[0m")
+        } else {
+            text.to_owned()
+        }
+    }
+}
+
+fn print(sections: &[Section], mode: Mode) {
+    let style = Style {
+        on: io::stdout().is_terminal() && env::var_os("NO_COLOR").is_none(),
+    };
+    println!(
+        "{}",
+        style.paint(
+            "1",
+            &format!(
+                "fnstrip {} (for T1Bridge {}): checking this machine",
+                env!("CARGO_PKG_VERSION"),
+                crate::T1BRIDGE
+            )
+        )
+    );
+    for section in sections {
+        println!("\n{}", style.paint("1", section.title));
+        for finding in &section.findings {
+            let mark = match finding.level {
+                Level::Good => style.paint("32", "✓"),
+                Level::Note => style.paint("33", "!"),
+                Level::Problem => style.paint("31", "✗"),
+            };
+            println!("  {mark} {}", finding.text);
+            match &finding.fix {
+                Some(Fix::Tell(command)) => println!("      → {command}"),
+                Some(Fix::Offer { .. }) if mode == Mode::Interactive => {
+                    println!("      → fnstrip can do this for you (below)");
+                }
+                Some(Fix::Offer { .. }) => {
+                    println!("      → run fnstrip without --check to set this up");
+                }
+                None => {}
+            }
+        }
+    }
+}
+
+fn ask(question: &str) -> bool {
+    print!("\n{question} [y/N] ");
+    let _ = io::stdout().flush();
+    let mut answer = String::new();
+    if io::stdin().lock().read_line(&mut answer).unwrap_or(0) == 0 {
+        println!();
+        return false;
+    }
+    matches!(answer.trim(), "y" | "Y" | "yes" | "Yes")
+}
+
+/// Asks about each offer, then about restarting the service.
+fn fix(machine: &mut Machine, sections: Vec<Section>) {
+    let offers: Vec<(String, Vec<Step>)> = sections
+        .into_iter()
+        .flat_map(|section| section.findings)
+        .filter_map(|finding| match finding.fix {
+            Some(Fix::Offer { question, steps }) => Some((question, steps)),
+            _ => None,
+        })
+        .collect();
+    let mut changed = false;
+    for (question, steps) in offers {
+        if !ask(&question) {
+            continue;
+        }
+        for step in steps {
+            match apply(&step) {
+                Ok(done) => {
+                    println!("  ✓ {done}");
+                    changed = true;
+                    if let Step::Write { path, .. } = &step
+                        && path.ends_with(DROP_IN_NAME)
+                    {
+                        machine.needs_reload = true;
+                    }
+                }
+                Err(error) => {
+                    println!("  ✗ {error}");
+                    break;
+                }
+            }
+        }
+    }
+    let service_found = machine.service.as_ref().is_some_and(Service::found);
+    if !(changed || machine.needs_reload || machine.needs_restart) {
+        if service_found {
+            println!("\nNothing to change.");
+        }
+        return;
+    }
+    if !service_found {
+        println!("\nOnce T1Bridge is installed, restart {SERVICE} to use this.");
+        return;
+    }
+    if ask(&format!(
+        "Restart {SERVICE} now, to apply this? (the bar goes blank for a moment)"
+    )) {
+        let reload = !machine.needs_reload || systemctl(&["daemon-reload"]);
+        if reload && systemctl(&["restart", SERVICE]) {
+            println!("  ✓ restarted; run fnstrip again to check it's running");
+        }
+    } else {
+        let reload = if machine.needs_reload {
+            "systemctl --user daemon-reload && "
+        } else {
+            ""
+        };
+        println!("\nTo apply it later: {reload}systemctl --user restart {SERVICE}");
+    }
+}
+
+fn systemctl(arguments: &[&str]) -> bool {
+    let status = Command::new("systemctl")
+        .arg("--user")
+        .args(arguments)
+        .stdin(Stdio::null())
+        .status();
+    match status {
+        Ok(status) if status.success() => true,
+        Ok(status) => {
+            println!(
+                "  ✗ systemctl --user {} failed ({status})",
+                arguments.join(" ")
+            );
+            false
+        }
+        Err(error) => {
+            println!("  ✗ systemctl: {error}");
+            false
+        }
+    }
+}
+
+fn apply(step: &Step) -> Result<String, String> {
+    let parent = |path: &Path| -> Result<(), String> {
+        match path.parent() {
+            Some(parent) => {
+                fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))
+            }
+            None => Ok(()),
+        }
+    };
+    match step {
+        Step::Write {
+            path,
+            text,
+            executable,
+        } => {
+            parent(path)?;
+            let mode = if *executable { 0o755 } else { 0o644 };
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(mode)
+                .open(path)
+                .and_then(|mut file| file.write_all(text.as_bytes()))
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            Ok(format!("wrote {}", path.display()))
+        }
+        Step::InstallSelf { to } => {
+            parent(to)?;
+            let this = env::current_exe().map_err(|error| format!("this program: {error}"))?;
+            // A new file renamed into place: a running copy keeps its own until it restarts.
+            let mut temporary = to.clone().into_os_string();
+            temporary.push(".new");
+            let temporary = PathBuf::from(temporary);
+            fs::copy(&this, &temporary)
+                .and_then(|_| fs::set_permissions(&temporary, fs::Permissions::from_mode(0o755)))
+                .and_then(|()| fs::rename(&temporary, to))
+                .map_err(|error| {
+                    let _ = fs::remove_file(&temporary);
+                    format!("{}: {error}", to.display())
+                })?;
+            Ok(format!("installed {}", to.display()))
+        }
+        Step::Link { path, target } => {
+            parent(path)?;
+            symlink(target, path).map_err(|error| format!("{}: {error}", path.display()))?;
+            Ok(format!("linked {} → {}", path.display(), target.display()))
+        }
+    }
+}
+
+/// The report as text, for tests.
+#[cfg(test)]
+fn render(sections: &[Section]) -> String {
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for section in sections {
+        let _ = writeln!(text, "{}", section.title);
+        for finding in &section.findings {
+            let _ = writeln!(text, "{:?} {}", finding.level, finding.text);
+        }
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_distro_from_os_release() {
+        assert_eq!(
+            Distro::from_os_release("ID=omarchy\nID_LIKE=arch\n"),
+            Distro::Arch
+        );
+        assert_eq!(
+            Distro::from_os_release("ID=ubuntu\nID_LIKE=debian\n"),
+            Distro::Debian
+        );
+        assert_eq!(
+            Distro::from_os_release("ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n"),
+            Distro::Fedora
+        );
+        assert_eq!(Distro::from_os_release("ID=nixos\n"), Distro::Other);
+    }
+
+    #[test]
+    fn names_each_distros_packages() {
+        let tools = [PW_RECORD, BRIGHTNESSCTL, WPCTL];
+        assert_eq!(
+            Distro::Arch.install_command(&tools),
+            "sudo pacman -S --needed brightnessctl pipewire wireplumber"
+        );
+        assert_eq!(
+            Distro::Debian.install_command(&tools),
+            "sudo apt install brightnessctl pipewire-bin wireplumber"
+        );
+        assert_eq!(
+            Distro::Fedora.install_command(&[FFMPEG, DBUS_MONITOR]),
+            "sudo dnf install dbus-tools ffmpeg-free"
+        );
+    }
+
+    #[test]
+    fn reads_the_services_environment() {
+        let service = Service::parse(
+            "LoadState=loaded\nActiveState=active\nMainPID=42\n\
+             Environment=T1BRIDGE_DESKTOP_PROVIDER=/home/u/.local/bin/p \"PATH=/a b:/usr/bin\"\n",
+        );
+        assert!(service.found());
+        assert_eq!(service.main_pid, 42);
+        assert_eq!(
+            service.variable(PROVIDER_ENVIRONMENT),
+            Some("/home/u/.local/bin/p")
+        );
+        assert_eq!(service.variable("PATH"), Some("/a b:/usr/bin"));
+        assert!(!Service::parse("LoadState=not-found\n").found());
+    }
+
+    #[test]
+    fn config_problems_are_listed_by_line() {
+        let directory = env::temp_dir().join(format!("fnstrip-doctor-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("config.toml");
+        fs::write(&path, "theme = \"nope\"\n[[extras]]\nicon = \"cpu\"\n").unwrap();
+        let machine = Machine::find(Mode::Report);
+        let (findings, config) = check_config(&machine, Some(&path));
+        fs::remove_dir_all(&directory).unwrap();
+        let text = render(&[Section {
+            title: "Config",
+            findings,
+        }]);
+        assert!(text.contains("extras: cpu"), "{text}");
+        assert!(text.contains("Problem line 1: "), "{text}");
+        assert_eq!(config.extras.len(), 1);
+    }
+
+    #[test]
+    fn startup_logs_only_whats_missing_with_its_fix() {
+        let mut machine = Machine::find(Mode::Startup);
+        machine.provider = None;
+        let sections = vec![Section {
+            title: "Controls row",
+            findings: vec![
+                good("display brightness: x"),
+                check_provider(&mut machine),
+                problem("temp: no sensor").tell("sudo modprobe coretemp"),
+            ],
+        }];
+        let lines = startup_lines(&machine, &sections);
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[0].starts_with("fnstrip: check: no desktop provider"));
+        assert!(
+            lines[0].contains("in a terminal to set this up"),
+            "{lines:?}"
+        );
+        assert_eq!(
+            lines[1],
+            "fnstrip: check: temp: no sensor; sudo modprobe coretemp"
+        );
+        assert!(lines[2].ends_with(" --check"));
+        let quiet = [Section {
+            title: "Controls row",
+            findings: vec![good("fine")],
+        }];
+        assert!(startup_lines(&machine, &quiet).is_empty());
+    }
+
+    #[test]
+    fn startup_check_runs_without_systemd_or_questions() {
+        let _ = run(Mode::Startup, None);
+    }
+
+    #[test]
+    fn the_provider_script_is_the_one_in_contrib() {
+        assert!(PROVIDER_SCRIPT.starts_with("#!/bin/sh"));
+        assert!(DROP_IN.contains(PROVIDER_NAME));
+    }
+}

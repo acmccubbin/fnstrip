@@ -24,7 +24,7 @@ pub(crate) use crate::spectrum::{AudioSource, FFT_SIZE};
 
 /// The built-in camera (H.264 only), and the browser-compatible loopback that
 /// `t1-webcam.service` feeds while it holds the camera.
-const CAMERA_DEVICE: &str = "/dev/v4l/by-id/usb-Apple_Inc._iBridge-video-index0";
+pub(crate) const CAMERA_DEVICE: &str = "/dev/v4l/by-id/usb-Apple_Inc._iBridge-video-index0";
 const CAMERA_LOOPBACK: &str = "/dev/video10";
 /// In `$XDG_RUNTIME_DIR`: see [`CameraPreview`].
 const CAMERA_PREVIEW: &str = "t1-webcam-preview.bgr0";

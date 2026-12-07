@@ -22,7 +22,8 @@ use std::path::PathBuf;
 use crate::stock_slice::{ExtraIcon, MAX_EXTRAS};
 use crate::theme::Theme;
 
-const DEFAULT_CONFIG: &str = include_str!("../config/default.toml");
+/// The built-in default config, as text (`fnstrip --print-default-config`).
+pub const DEFAULT_CONFIG: &str = include_str!("../config/default.toml");
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[allow(clippy::struct_excessive_bools, reason = "independent on/off settings")]
@@ -358,7 +359,9 @@ impl PartialExtra {
     }
 }
 
-fn config_path() -> Option<PathBuf> {
+/// `$XDG_CONFIG_HOME/fnstrip/config.toml`, else `~/.config/fnstrip/config.toml`.
+#[must_use]
+pub fn config_path() -> Option<PathBuf> {
     let base = env::var_os("XDG_CONFIG_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)

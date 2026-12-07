@@ -36,7 +36,7 @@ see [tiny-dfr](https://github.com/AsahiLinux/tiny-dfr) from the Asahi Linux proj
 ## Requirements
 
 - A working T1Bridge install, at the version pinned in `Cargo.toml`.
-- Rust 1.88 or newer, to build.
+- Rust 1.89 or newer, to build from source (or a release binary, below).
 - `brightnessctl` for the brightness and keyboard sliders.
 - PipeWire tools (`pw-record`, `wpctl`) for the mic button and spectrum.
 - A T1Bridge desktop provider for volume, mute and media. T1Bridge doesn't ship one;
@@ -45,15 +45,43 @@ see [tiny-dfr](https://github.com/AsahiLinux/tiny-dfr) from the Asahi Linux proj
 
 ## Install
 
+Get fnstrip one of two ways:
+
+- **A release binary:** from 0.3.0 on, each [release](https://github.com/acmccubbin/fnstrip/releases) has one static binary
+  that runs on any x86_64 Linux, and its checksum. Download it, `chmod +x` it.
+- **From source:** `cargo build --release`; the binary is `target/release/fnstrip`.
+
+Then run it in a terminal:
+
 ```sh
-cargo build --release
+./fnstrip            # or ./target/release/fnstrip
+```
+
+Run by hand, fnstrip doesn't draw anything: it checks your setup and lists what works and what's
+missing, with full paths. Then it offers, asking before each, to:
+
+- install itself as `~/.local/bin/fnstrip` and link `~/.config/t1bridge/renderer` to it;
+- write the default config, every setting explained, to `~/.config/fnstrip/config.toml`;
+- set up the desktop provider (below), if you don't have one;
+- restart `t1-touchbar.service` to apply all that.
+
+It never replaces a file of yours (except the installed `fnstrip`, when you say so), and never
+uses `sudo`: packages and kernel modules it can't find are printed as commands for you to run,
+for Arch, Debian/Ubuntu and Fedora. Run `fnstrip` again any time to check; `fnstrip --check`
+gives the same report without questions, and exits 1 if something's wrong.
+
+If fnstrip can't start or exits, T1Bridge's launcher falls back to its built-in renderer.
+
+### By hand
+
+The same steps, if you'd rather:
+
+```sh
 install -Dm755 target/release/fnstrip ~/.local/bin/fnstrip
 mkdir -p ~/.config/t1bridge
 ln -sfn ~/.local/bin/fnstrip ~/.config/t1bridge/renderer
 systemctl --user restart t1-touchbar.service
 ```
-
-If fnstrip can't start or exits, T1Bridge's launcher falls back to its built-in renderer.
 
 For the volume slider, mute and media buttons, install the desktop provider (skip this if
 your desktop already has one set):
@@ -79,7 +107,8 @@ systemctl --user restart t1-touchbar.service
 
 ## Configure
 
-Copy `config/default.toml` to `~/.config/fnstrip/config.toml`; its comments describe every
+Copy `config/default.toml` to `~/.config/fnstrip/config.toml` (or
+`fnstrip --print-default-config > ~/.config/fnstrip/config.toml`); its comments describe every
 setting. Restart `t1-touchbar.service` to apply. A mistake costs only its own line: it's
 logged with its line number to `journalctl --user -u t1-touchbar.service` and skipped, and the
 rest applies. Settings are only ever added, so your config keeps working on newer versions.
@@ -92,6 +121,10 @@ swaps for setups other than PipeWire and mako (PulseAudio, dunst, SwayNC).
 The meters find their sensors rather than assuming paths: CPU, memory, disk and network from
 the kernel, temperature from `coretemp`, fans from `applesmc`, the battery from the standard
 power-supply interface. A meter whose driver isn't loaded stays empty and says so in the log.
+
+To see a config before using it, `fnstrip --preview [config.toml]` draws its three rows into
+`fnstrip-preview.png` (`-o` names another file), with fnstrip's own drawing code and no Touch
+Bar needed. `fnstrip --check config.toml` lists its mistakes by line.
 
 Temperatures show in °C; `temperature_unit = "f"` shows °F.
 
@@ -109,6 +142,12 @@ downloaded or edited from the project page) before you use it.
 
 - **One Touch Bar driver at a time:** fnstrip is a T1Bridge renderer; T1Bridge owns the
   hardware. Don't run another Touch Bar driver or renderer alongside T1Bridge.
+- **One renderer at a time:** while it runs, fnstrip holds a lock on
+  `$XDG_RUNTIME_DIR/fnstrip.lock`. A second one waits for the first to exit rather than draw
+  over it, and `fnstrip --check` uses the lock to say which version is running, and whether
+  it's older than the installed binary (installed, but not restarted yet).
+- **At start:** fnstrip logs what's missing (tools, sensors, the desktop provider) to the
+  journal, one line each, with the fix.
 - **What it runs and reads:** fnstrip is an ordinary user process (no root, no setuid). Besides
   your config's commands, it starts only `busctl` (is media playing?), `pw-record` (the mic
   spectrum while the mic button is lit; the speakers' spectrum while media plays and the

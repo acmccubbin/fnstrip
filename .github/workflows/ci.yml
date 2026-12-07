@@ -33,7 +33,7 @@ jobs:
       - run: cargo test --locked
 
   msrv:
-    name: build and test (Rust 1.88, the minimum)
+    name: build and test (Rust 1.89, the minimum)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -42,8 +42,8 @@ jobs:
           persist-credentials: false
       - name: Toolchain
         run: |
-          rustup toolchain install 1.88 --profile minimal
-          rustup default 1.88
+          rustup toolchain install 1.89 --profile minimal
+          rustup default 1.89
       - run: cargo build --locked
       - run: cargo test --locked
 
