@@ -130,9 +130,7 @@ Temperatures show in °C; `temperature_unit = "f"` shows °F.
 
 Themes: `theme = "pastel"`, `"mono"` or `"rainbow"` (or the default) colours the whole bar,
 meters and spectra included, and a `[colors]` section changes any single colour on top, as
-`"#rrggbb"`.
-
-![The four themes, controls and extras rows](docs/media/themes.png)
+`"#rrggbb"`. The [project page](https://www.mccubbin.info/fnstrip/#themes) shows them all.
 
 Button commands run with `sh -c` as you, so treat this file like a shell script: whoever can
 edit it can run commands as you. Read any config you didn't write (including one you
