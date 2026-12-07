@@ -628,6 +628,11 @@ details.ref > .table-wrap, details.ref > p { margin-bottom: 10px; }
 .steps p { margin: 0 0 12px; color: #c9c9d2; }
 .steps p.muted { color: var(--muted); font-size: 14.5px; }
 .steps .code { margin-bottom: 10px; }
+.steps ul.ticks { margin: 0 0 12px; padding-left: 22px; color: #c9c9d2; }
+.steps ul.ticks li { margin: 3px 0; }
+details.by-hand { max-width: 952px; margin: 0 0 24px; }
+details.by-hand > p { color: #c9c9d2; margin: 0 0 12px; }
+details.by-hand .code { margin-bottom: 16px; }
 .opt {
   margin-left: 8px;
   padding: 2px 8px;

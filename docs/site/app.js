@@ -1721,12 +1721,13 @@
       link.hidden = false;
     }
     document.querySelector('.repo-foot').hidden = false;
-    // Step 2 starts from the source: the clone goes into its commands, so Copy takes it all.
+    // Building from source starts with the clone, in its commands, so Copy takes it all.
     const clone = document.querySelector('.repo-clone');
     clone.textContent = '';
-    clone.append('Get ', Object.assign(document.createElement('a'), { href: repoUrl, textContent: 'the source' }),
-      ', build it, and link it in:');
-    const commands = clone.closest('li').querySelector('pre code');
+    clone.append('You need Rust 1.89 or newer. Get ',
+      Object.assign(document.createElement('a'), { href: repoUrl, textContent: 'the source' }),
+      ', build it, and run it:');
+    const commands = clone.nextElementSibling.nextElementSibling.querySelector('code');
     commands.textContent = `git clone ${repoUrl}.git\ncd fnstrip\n${commands.textContent}`;
   }
 
@@ -1739,6 +1740,9 @@
       link.href = repoUrl ? `${repoUrl}/releases/tag/v${version}` : '#install';
       element.hidden = false;
     }
+    // The download commands name this release's file.
+    for (const element of document.querySelectorAll('.release-version')) element.textContent = version;
+    if (repoUrl) document.querySelector('.release-page').href = `${repoUrl}/releases/tag/v${version}`;
   }
 
   // The recordings: each video loads and plays only while on screen (none load up front),
