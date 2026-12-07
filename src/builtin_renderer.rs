@@ -19,6 +19,7 @@ use t1_touchbar_hw::wire::{
     SubmitFrame, TapKeys, WireInputFrame,
 };
 
+use crate::about::{AboutButton, AboutPage, Tone};
 use crate::brightness::{self, Light};
 use crate::config::Config;
 use crate::desktop_provider::{DesktopAction, DesktopCapabilities, DesktopProvider, DesktopState};
@@ -61,6 +62,10 @@ const ENROLLMENT_PROGRESS_DURATION: Duration = Duration::from_millis(220);
 /// after it.
 const FN_TAP_MAX: Duration = Duration::from_millis(300);
 const FN_DOUBLE_TAP_GAP: Duration = Duration::from_millis(300);
+/// Holding Esc this long opens the About page instead of sending Esc.
+const ESC_HOLD: Duration = Duration::from_secs(3);
+/// When the Esc plate starts filling towards [`ESC_HOLD`].
+const ESC_FILL_AFTER: Duration = Duration::from_millis(300);
 /// Live extras faces (camera picture, mic spectrum) redraw at most this often (~25 fps:
 /// enough to show they're working).
 const LIVE_FACE_INTERVAL: Duration = Duration::from_millis(40);
@@ -71,6 +76,8 @@ const STOCK_FRAME_INTERVAL: Duration = Duration::from_millis(25);
 /// buffer is reused quickly (the socket is non-blocking and std has no poll).
 const SCREENSAVER_POLL_DELAY: Duration = Duration::from_millis(1);
 const MAX_SCREENSAVER_BUFFERS: u32 = 3;
+/// How often to look for `fnstrip --restart`'s request.
+const RESTART_TRIGGER_POLL: Duration = Duration::from_millis(500);
 /// The startup animation draws full frames into up to two buffers, uncapped: about 95 fps
 /// on the test screen's full-frame scenes, against about 70 with one.
 const INTRO_BUFFERS: usize = 2;
@@ -110,26 +117,37 @@ struct Settings {
     function_row_first: bool,
     theme: Theme,
     fahrenheit: bool,
-    debug_gestures: bool,
+}
+
+/// A touch on the About page: the button it started on, if any.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct AboutTouch {
+    started_on: Option<AboutButton>,
+}
+
+/// How a session ended without an error.
+enum SessionEnd {
+    /// Restart fnstrip (the About page, or `fnstrip --restart`).
+    Restart,
 }
 
 /// Runs the built-in renderer and reconnects forever with capped backoff.
 pub fn run_forever(provider_path: Option<&Path>) -> ! {
-    let provider = provider_path.and_then(DesktopProvider::start);
+    let mut provider = provider_path.and_then(DesktopProvider::start);
     let config = Config::load();
+    crate::config_watch::start();
     let settings = Settings {
         function_row_first: config.function_row_first,
         theme: config.theme,
         fahrenheit: config.fahrenheit,
-        debug_gestures: config.debug_gestures,
     };
-    let extras = Extras::start(config.extras);
+    let extras = Extras::start(config.extras.clone());
     // Once per start, not on every reconnect (such as after sleep).
     let mut intro_pending = config.startup_animation;
-    let media = MediaWatch::start().map(Arc::new);
+    let mut media = MediaWatch::start().map(Arc::new);
     let mut delay = INITIAL_RECONNECT_DELAY;
     loop {
-        if let Err(error) = t1_platform::diagnostics::observe(
+        match t1_platform::diagnostics::observe(
             t1_platform::diagnostics::Component::Renderer,
             t1_platform::diagnostics::Stage::RendererConnect,
             || {
@@ -137,15 +155,79 @@ pub fn run_forever(provider_path: Option<&Path>) -> ! {
                     provider.as_ref(),
                     &extras,
                     settings,
+                    &config,
                     &mut intro_pending,
                     media.as_ref(),
                 )
             },
         ) {
-            eprintln!("t1-touchbar: {error}; reconnecting");
+            Ok(SessionEnd::Restart) => {
+                // The connection is closed (it went with the session). Stop the helpers
+                // this process runs, so none is left behind, then start afresh.
+                drop(provider.take());
+                if let Some(media) = media.take() {
+                    media.stop();
+                }
+                wait_for_children(CHILDREN_GRACE);
+                restart();
+                // Still here: carry on as before.
+                provider = provider_path.and_then(DesktopProvider::start);
+                media = MediaWatch::start().map(Arc::new);
+                delay = INITIAL_RECONNECT_DELAY;
+                continue;
+            }
+            Err(error) => eprintln!("t1-touchbar: {error}; reconnecting"),
         }
         thread::sleep(delay);
         delay = next_reconnect_delay(delay);
+    }
+}
+
+/// The About page's status line, and its tone: see [`RendererSession::about_page`].
+fn about_status(running: Option<&Config>) -> (String, Tone) {
+    let replaced = std::fs::read_link("/proc/self/exe")
+        .is_ok_and(|exe| exe.to_string_lossy().ends_with(" (deleted)"));
+    if replaced {
+        return (
+            "A new fnstrip is installed: Restart to run it".to_owned(),
+            Tone::Restart,
+        );
+    }
+    let on_disk = match crate::config::config_path().map(std::fs::read_to_string) {
+        Some(Ok(text)) => {
+            let (config, problems) = Config::parse(&text);
+            if let Some(first) = problems.first() {
+                let more = match problems.len() {
+                    1 => String::new(),
+                    count => format!(" (and {} more)", count - 1),
+                };
+                return (format!("config: {first}{more}"), Tone::Warn);
+            }
+            config
+        }
+        Some(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+            Config::default_config()
+        }
+        Some(Err(error)) => return (format!("config: {error}"), Tone::Warn),
+        None => Config::default_config(),
+    };
+    if running.is_some_and(|running| *running != on_disk) {
+        return (
+            "The config has changed: Restart to apply it".to_owned(),
+            Tone::Restart,
+        );
+    }
+    let buttons = match on_disk.extras.len() {
+        1 => "1 button".to_owned(),
+        count => format!("{count} buttons"),
+    };
+    match crate::doctor::startup_findings().as_slice() {
+        [] => (format!("config ✓ · {buttons} · setup ✓"), Tone::Good),
+        [only] => (format!("config ✓ · setup: {only}"), Tone::Warn),
+        [first, rest @ ..] => (
+            format!("config ✓ · setup: {first} (and {} more)", rest.len()),
+            Tone::Warn,
+        ),
     }
 }
 
@@ -162,13 +244,79 @@ fn next_reconnect_delay(delay: Duration) -> Duration {
     delay.saturating_mul(2).min(MAX_RECONNECT_DELAY)
 }
 
+/// How long a restart waits for helper commands that are running to finish.
+const CHILDREN_GRACE: Duration = Duration::from_secs(3);
+
+/// Waits up to `grace` until this process has no child processes left (each helper
+/// thread reaps its own when it ends). After `exec`, nothing would reap them.
+fn wait_for_children(grace: Duration) {
+    let deadline = std::time::Instant::now() + grace;
+    loop {
+        let left = child_processes();
+        if left.is_empty() {
+            return;
+        }
+        if std::time::Instant::now() >= deadline {
+            eprintln!("fnstrip: restarting with child processes still running: {left:?}");
+            return;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// This process's children (from `/proc`, by parent PID), as "PID name".
+fn child_processes() -> Vec<String> {
+    let me = std::process::id().to_string();
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .bytes()
+                .all(|byte| byte.is_ascii_digit())
+        })
+        .filter_map(|entry| std::fs::read_to_string(entry.path().join("stat")).ok())
+        .filter_map(|stat| {
+            // "PID (name) STATE PPID …"; the name may hold spaces and parentheses.
+            let (head, tail) = stat.rsplit_once(')')?;
+            let parent = tail.split_whitespace().nth(1)?;
+            (parent == me).then(|| head.replacen(" (", " ", 1))
+        })
+        .collect()
+}
+
+/// Replaces this process with a fresh fnstrip (same PID, so t1bridge's launcher carries on):
+/// it reads the config again and, if a new fnstrip was installed, runs that. It's started
+/// the way t1bridge started this one (through its renderer link). Returns only if that
+/// fails, and then this one carries on.
+fn restart() {
+    use std::os::unix::process::CommandExt as _;
+    eprintln!("fnstrip: restarting");
+    let program = std::env::args_os()
+        .next()
+        .filter(|program| !program.is_empty())
+        .unwrap_or_else(|| "fnstrip".into());
+    let error = std::process::Command::new(&program)
+        .args(["--render", "--restarted"])
+        .exec();
+    eprintln!(
+        "fnstrip: couldn't restart ({}: {error}); carrying on",
+        Path::new(&program).display()
+    );
+}
+
 fn run_once(
     provider: Option<&DesktopProvider>,
     extras: &Extras,
     settings: Settings,
+    config: &Config,
     intro_pending: &mut bool,
     media: Option<&Arc<MediaWatch>>,
-) -> Result<(), BuiltinRendererError> {
+) -> Result<SessionEnd, BuiltinRendererError> {
     let NegotiatedConnection {
         mut connection,
         request_ids,
@@ -185,7 +333,7 @@ fn run_once(
     session.set_function_row_first(settings.function_row_first);
     session.set_theme(settings.theme);
     session.live_faces.set_fahrenheit(settings.fahrenheit);
-    session.input.set_debug_gestures(settings.debug_gestures);
+    session.running_config = Some(config.clone());
     session.set_extras(extras.clone());
     session.media = media.cloned();
     session.max_buffers = ack.max_buffers;
@@ -196,9 +344,17 @@ fn run_once(
     let overlay_watcher = OverlayWatcher::start();
     let clock = Instant::now();
 
+    let mut trigger_polled = Duration::ZERO;
     loop {
         crate::record::poll();
         session.advance(clock.elapsed(), &connection, provider)?;
+        if clock.elapsed().saturating_sub(trigger_polled) >= RESTART_TRIGGER_POLL {
+            trigger_polled = clock.elapsed();
+            session.restart_requested |= crate::instance::take_restart_request();
+        }
+        if session.restart_requested {
+            return Ok(SessionEnd::Restart);
+        }
         if let Some(state) = provider.and_then(DesktopProvider::take_latest) {
             session.set_desktop_state(state)?;
             session.submit_if_ready(&connection)?;
@@ -488,10 +644,6 @@ struct RendererSession {
     live_faces_drawn: Duration,
     /// Watches whether media plays, for the play/pause button (none in tests).
     media: Option<Arc<MediaWatch>>,
-    /// The config's theme, and where a quad-tap of Fn (debug gestures) has stepped to:
-    /// 0 = the configured theme, `n` = `Theme::NAMES[n - 1]`.
-    configured_theme: Theme,
-    theme_step: usize,
     /// Started on the first change from their sliders.
     display_light: Option<brightness::Setter>,
     keyboard_light: Option<brightness::Setter>,
@@ -516,6 +668,14 @@ struct RendererSession {
     /// What the panel shows after our last stock frame, to send only what changed.
     /// `None` after the screensaver drew, or before the first frame: send it whole.
     shown: Option<Vec<u8>>,
+    /// The About page, while it shows.
+    about: Option<AboutPage>,
+    /// The touch on the About page, while it lasts.
+    about_touch: Option<AboutTouch>,
+    /// The config this process started with, to tell whether the file has changed.
+    running_config: Option<Config>,
+    /// Restart fnstrip once this session winds down.
+    restart_requested: bool,
 }
 
 impl RendererSession {
@@ -571,8 +731,6 @@ impl RendererSession {
             extras_visible: false,
             live_faces: LiveFaces::default(),
             media: None,
-            configured_theme: Theme::DEFAULT,
-            theme_step: 0,
             live_faces_drawn: Duration::ZERO,
             display_light: None,
             keyboard_light: None,
@@ -588,6 +746,10 @@ impl RendererSession {
             intro_base: Vec::new(),
             intro_drawn: None,
             shown: None,
+            about: None,
+            about_touch: None,
+            running_config: None,
+            restart_requested: false,
         })
     }
 
@@ -825,40 +987,152 @@ impl RendererSession {
                 }
             }
         }
+        // Left by hand: back to the About page it was started from (the same Fn press
+        // doesn't close that too).
+        let back_to_about = stop_screensaver;
         if stop_screensaver {
             self.stop_screensaver();
+            self.open_about();
+        }
+        if self.about.is_some() {
+            if frame.fn_pressed && !self.input.fn_pressed && !back_to_about {
+                self.close_about();
+            } else if !self.input.wait_for_touch_release {
+                let touch = frame
+                    .contacts
+                    .iter()
+                    .find(|contact| contact.tip)
+                    .map(|contact| f64::from(contact.x));
+                self.about_input(touch);
+            }
+            // Nothing reaches the bar underneath.
+            frame.contacts.clear();
         }
         if self.display_off || self.input.wait_for_touch_release {
             self.input.wait_for_touch_release = frame.contacts.iter().any(|contact| contact.tip);
             frame.contacts.clear();
         }
         let outcome = self.input.ingest_at(&frame, self.overlay_state, self.now)?;
-        self.take_debug_requests();
+        self.take_about_requests();
         Ok(outcome)
     }
 
-    /// Acts on a triple-tap-and-hold (test screen) or quad-tap (next theme) of Fn.
-    fn take_debug_requests(&mut self) {
-        if self.input.take_screensaver_request(self.now) {
-            self.start_screensaver();
-        }
-        if self.input.take_theme_request() {
-            self.next_theme();
+    /// Opens the About page once Esc has been held long enough, and keeps the Esc plate's
+    /// fill moving meanwhile.
+    fn take_about_requests(&mut self) {
+        if self.input.take_esc_hold(self.now) {
+            // The Esc touch ends here: no Esc when the finger lifts.
+            self.input.cancel_touches();
+            self.open_about();
+        } else if self.input.esc_hold_progress(self.now).is_some() {
+            self.dirty = true;
         }
     }
 
-    /// Debug gestures: the next built-in theme, then back to the configured one. Until restart.
-    fn next_theme(&mut self) {
-        self.theme_step = (self.theme_step + 1) % (Theme::NAMES.len() + 1);
-        let (name, theme) = match Theme::NAMES.get(self.theme_step.wrapping_sub(1)) {
-            Some(name) if self.theme_step > 0 => (*name, Theme::named(name).unwrap_or_default()),
-            _ => ("from the config", self.configured_theme),
+    fn open_about(&mut self) {
+        if self.display_off || self.overlay_state.is_some() {
+            return;
+        }
+        self.stop_screensaver();
+        self.stop_intro("stopped (About)");
+        self.about = Some(self.about_page());
+        self.about_touch = None;
+        self.dirty = true;
+    }
+
+    /// The config file changed: if it now differs from the running config (or has a
+    /// mistake), the About page says so, with Restart lit; if it's back to the running one,
+    /// an open About page just catches up.
+    fn config_changed(&mut self) {
+        let page = self.about_page();
+        eprintln!("fnstrip: the config file changed: {}", page.status);
+        if page.tone == Tone::Good {
+            if let Some(open) = self.about.as_mut() {
+                open.status = page.status;
+                open.tone = page.tone;
+                self.dirty = true;
+            }
+            return;
+        }
+        // Whatever the finger was doing on the bar ends here.
+        self.input.cancel_touches();
+        self.open_about();
+    }
+
+    fn close_about(&mut self) {
+        if self.about.take().is_some() {
+            self.about_touch = None;
+            self.dirty = true;
+        }
+    }
+
+    /// The About page's facts, as of now: the version, then the first of: a newer fnstrip
+    /// installed, a mistake in the config file, a changed config file, something missing
+    /// from the setup; or all's well.
+    fn about_page(&self) -> AboutPage {
+        let (status, tone) = about_status(self.running_config.as_ref());
+        AboutPage {
+            version: format!("{} · for T1Bridge {}", crate::VERSION, crate::T1BRIDGE),
+            status,
+            tone,
+            pressed: None,
+        }
+    }
+
+    /// A touch on the About page at `x` (None: no touch). A button acts when the finger
+    /// lifts on the one it pressed.
+    fn about_input(&mut self, touch: Option<f64>) {
+        let stock = self.stock;
+        let Some(page) = self.about.as_mut() else {
+            return;
         };
-        eprintln!("fnstrip: theme {name} (debug gesture; restart for the configured one)");
-        self.live_faces.set_theme(theme);
-        // Only colours change, not where anything is, so touches in progress carry on.
-        self.stock = self.stock.with_theme(theme);
-        self.input.stock = self.stock;
+        let before = page.pressed;
+        match (touch, self.about_touch) {
+            (Some(x), None) => {
+                let under = page.button_at(stock, x);
+                self.about_touch = Some(AboutTouch { started_on: under });
+                page.pressed = under;
+            }
+            (Some(x), Some(AboutTouch { started_on })) => {
+                page.pressed =
+                    started_on.filter(|button| page.button_at(stock, x) == Some(*button));
+            }
+            (None, Some(_)) => {
+                self.about_touch = None;
+                if let Some(button) = page.pressed.take() {
+                    self.dirty = true;
+                    self.about_action(button);
+                    return;
+                }
+            }
+            (None, None) => {}
+        }
+        if self
+            .about
+            .as_ref()
+            .is_some_and(|page| page.pressed != before)
+        {
+            self.dirty = true;
+        }
+    }
+
+    fn about_action(&mut self, button: AboutButton) {
+        match button {
+            AboutButton::Done => self.close_about(),
+            // The page stays, for more of its tools.
+            AboutButton::Website => crate::browser::open(env!("CARGO_PKG_REPOSITORY")),
+            AboutButton::Restart => {
+                if let Some(page) = self.about.as_mut() {
+                    "Restarting…".clone_into(&mut page.status);
+                    page.tone = Tone::Good;
+                }
+                self.restart_requested = true;
+            }
+            AboutButton::TestScreen => {
+                self.close_about();
+                self.start_screensaver();
+            }
+        }
         self.dirty = true;
     }
 
@@ -1344,6 +1618,14 @@ impl RendererSession {
             self.frame.as_mut_slice().fill(0);
             return Ok(());
         }
+        if let Some(page) = &self.about
+            && self.overlay_visual_state.is_none()
+        {
+            let mut frame = xrgb_frame(self.dimensions, self.stride, self.frame.as_mut_slice())?;
+            return page
+                .draw(&mut frame, self.stock, self.stock.theme())
+                .map_err(|_| BuiltinRendererError::Frame);
+        }
         let layer = if self.overlay_visual_state.is_none() {
             self.input.layer()
         } else {
@@ -1360,6 +1642,13 @@ impl RendererSession {
         let pressed = self.input.pressed();
         self.render_rows(layer, levels, pressed)?;
         let mut frame = xrgb_frame(self.dimensions, self.stride, self.frame.as_mut_slice())?;
+        if self.overlay_visual_state.is_none()
+            && let Some(progress) = self.input.esc_hold_progress(self.now)
+        {
+            self.stock
+                .draw_escape_hold(&mut frame, progress)
+                .map_err(|_| BuiltinRendererError::Frame)?;
+        }
         if self.overlay_opacity > 0 {
             let left = self.stock.escape_right();
             if left < self.dimensions.width() {
@@ -1443,8 +1732,6 @@ impl RendererSession {
     }
 
     fn set_theme(&mut self, theme: Theme) {
-        self.configured_theme = theme;
-        self.theme_step = 0;
         self.live_faces.set_theme(theme);
         self.stock = self.stock.with_theme(theme);
         self.input.set_stock(self.stock);
@@ -1563,12 +1850,17 @@ impl RendererSession {
         provider: Option<&DesktopProvider>,
     ) -> Result<(), BuiltinRendererError> {
         self.now = now;
-        // A third Fn press held long enough starts the test screen, with no new input.
-        self.take_debug_requests();
+        // Esc held long enough opens the About page, with no new input.
+        self.take_about_requests();
+        // Once the bar shows: a changed config file waits until then.
+        if !self.display_off && self.overlay_state.is_none() && crate::config_watch::take_change() {
+            self.config_changed();
+        }
         self.advance_overlay_fade(now);
         self.advance_enrollment_progress(now);
         if self.display_off || self.overlay_state.is_some() {
             self.stop_screensaver();
+            self.close_about();
             self.stop_intro(if self.display_off {
                 "stopped (display off)"
             } else {
@@ -1792,6 +2084,8 @@ struct InputInterpreter {
     repeat: Option<RepeatState>,
     suppress_tap: Option<StockAction>,
     slider: Option<SliderTouch>,
+    /// When Esc was pressed (session time), while it's held.
+    esc_held_since: Option<Duration>,
 }
 
 /// A touch on a level slider (controls row): it sets the level under the finger until
@@ -1829,6 +2123,7 @@ impl InputInterpreter {
             repeat: None,
             suppress_tap: None,
             slider: None,
+            esc_held_since: None,
         })
     }
 
@@ -1915,24 +2210,26 @@ impl InputInterpreter {
         }
     }
 
-    /// True once after a triple-tap-and-hold of Fn (debug gestures), as of session time `now`.
-    const fn take_screensaver_request(&mut self, now: Duration) -> bool {
-        self.fn_taps.poll(now);
-        let requested = self.fn_taps.screensaver;
-        self.fn_taps.screensaver = false;
-        requested
+    /// How far a held Esc is towards the About page, as of session time `now`, in
+    /// thousandths: `None` while Esc isn't held, or for its first [`ESC_FILL_AFTER`] (a
+    /// tap doesn't flash).
+    fn esc_hold_progress(&self, now: Duration) -> Option<u32> {
+        let held = now.saturating_sub(self.esc_held_since?);
+        let filling = held.checked_sub(ESC_FILL_AFTER)?;
+        let span = ESC_HOLD.saturating_sub(ESC_FILL_AFTER).as_millis().max(1);
+        u32::try_from((filling.as_millis() * 1_000 / span).min(1_000)).ok()
     }
 
-    /// True once after a quad-tap of Fn (debug gestures).
-    const fn take_theme_request(&mut self) -> bool {
-        let requested = self.fn_taps.next_theme;
-        self.fn_taps.next_theme = false;
-        requested
-    }
-
-    /// Lets triple-tap-and-hold (test screen) and quad-tap (next theme) through.
-    const fn set_debug_gestures(&mut self, on: bool) {
-        self.fn_taps.debug = on;
+    /// True once when Esc has been held for [`ESC_HOLD`] (the About page), as of session
+    /// time `now`.
+    fn take_esc_hold(&mut self, now: Duration) -> bool {
+        let held = self
+            .esc_held_since
+            .is_some_and(|since| now.saturating_sub(since) >= ESC_HOLD);
+        if held {
+            self.esc_held_since = None;
+        }
+        held
     }
 
     const fn pressed(&self) -> Option<StockAction> {
@@ -1972,7 +2269,6 @@ impl InputInterpreter {
         let mut redraw = self.fn_pressed != frame.fn_pressed;
         self.fn_taps.observe(
             Duration::from_nanos(frame.monotonic_ns),
-            now,
             self.fn_pressed,
             frame.fn_pressed,
             frame.contacts.iter().any(|contact| contact.tip),
@@ -2020,6 +2316,11 @@ impl InputInterpreter {
                 });
         }
         self.pressed = pressed;
+        // Holding Esc, on any row, opens the About page (see `take_esc_hold`).
+        self.esc_held_since = match pressed {
+            Some(StockAction::Escape) => self.esc_held_since.or(Some(now)),
+            _ => None,
+        };
         let gestures = self
             .gestures
             .ingest_frame(Duration::from_nanos(frame.monotonic_ns), &contacts)
@@ -2091,6 +2392,7 @@ impl InputInterpreter {
 
     fn cancel_touches(&mut self) {
         self.slider = None;
+        self.esc_held_since = None;
         self.wait_for_touch_release |= !self.gestures.is_idle();
         self.gestures.cancel_all();
         self.pressed = None;
@@ -2099,64 +2401,29 @@ impl InputInterpreter {
 }
 
 /// Recognises Fn taps, using the hardware's input timestamps: a double-tap shows the extras
-/// row, and, with debug gestures on (`debug_gestures = "on"`), a triple-tap-and-hold shows
-/// the test screen and a quad-tap switches to the next theme.
+/// row.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "a tap recogniser's independent flags"
-)]
 struct FnTaps {
-    /// Triple-tap-and-hold and quad-tap count only with this on.
-    debug: bool,
     pressed_at: Duration,
     touched: bool,
     tap_released_at: Option<Duration>,
     /// Quick untouched taps in a row, up to the last release.
     taps: u8,
-    /// Taps chained before the current press: 1 = double-tap (extras row), 2 = a third
-    /// press (the test screen if held), 3 = quad-tap (next theme, which ends the chain).
+    /// Taps chained before the current press: 1 = double-tap (extras row).
     taps_before_press: u8,
-    /// A third press, and when (session time) it went down: held long enough, it starts
-    /// the test screen; released quickly, it's a tap toward a quad-tap.
-    hold_since: Option<Duration>,
-    /// The current press already did its thing, so its release isn't a tap.
-    chain_over: bool,
-    screensaver: bool,
-    next_theme: bool,
     /// The extras row stays after a double-tap until the next Fn press.
     extras_latched: bool,
 }
 
 impl FnTaps {
-    /// Taps the chain can hold: up to a quad-tap with debug gestures, else a double-tap.
-    const fn longest_chain(&self) -> u8 {
-        if self.debug { 3 } else { 1 }
-    }
-
-    /// `at`: the input's hardware timestamp; `now`: session time, for the hold.
-    fn observe(
-        &mut self,
-        at: Duration,
-        now: Duration,
-        was_pressed: bool,
-        pressed: bool,
-        touching: bool,
-    ) {
+    /// `at`: the input's hardware timestamp.
+    fn observe(&mut self, at: Duration, was_pressed: bool, pressed: bool, touching: bool) {
         match (was_pressed, pressed) {
             (false, true) => {
                 let chained = self
                     .tap_released_at
                     .is_some_and(|released| at.saturating_sub(released) <= FN_DOUBLE_TAP_GAP);
                 self.taps_before_press = if chained { self.taps } else { 0 };
-                self.chain_over = false;
-                self.hold_since = None;
-                if self.debug && self.taps_before_press == 2 {
-                    self.hold_since = Some(now);
-                } else if self.debug && self.taps_before_press == 3 {
-                    self.next_theme = true;
-                    self.chain_over = true;
-                }
                 self.extras_latched = self.taps_before_press == 1;
                 self.tap_released_at = None;
                 self.pressed_at = at;
@@ -2164,31 +2431,16 @@ impl FnTaps {
             }
             (true, true) => self.touched |= touching,
             (true, false) => {
-                let was_tap = !self.chain_over
-                    && self.taps_before_press <= self.longest_chain()
-                    && !self.touched
-                    && at.saturating_sub(self.pressed_at) <= FN_TAP_MAX;
+                let was_tap = !self.touched && at.saturating_sub(self.pressed_at) <= FN_TAP_MAX;
                 self.taps = if was_tap {
-                    self.taps_before_press + 1
+                    self.taps_before_press.saturating_add(1)
                 } else {
                     0
                 };
                 self.tap_released_at = was_tap.then_some(at);
                 self.taps_before_press = 0;
-                self.hold_since = None;
             }
             (false, false) => {}
-        }
-    }
-
-    /// A third press held for [`FN_TAP_MAX`] (session time `now`) starts the test screen.
-    const fn poll(&mut self, now: Duration) {
-        if let Some(since) = self.hold_since
-            && now.saturating_sub(since).as_nanos() >= FN_TAP_MAX.as_nanos()
-        {
-            self.hold_since = None;
-            self.chain_over = true;
-            self.screensaver = !self.touched;
         }
     }
 
@@ -2992,7 +3244,7 @@ mod tests {
             Layer::from_fn(true, false, false)
         );
         // A third quick press after an extras hold doesn't chain into extras again
-        // (it starts the screensaver; see the next test).
+        // (released, it opens the About page; see the next test).
         assert_eq!(
             fn_sequence(&[
                 (10, true, false),
@@ -3005,101 +3257,201 @@ mod tests {
         );
     }
 
-    /// Feeds Fn presses (ms, Fn down, touching) and counts test-screen and theme requests,
-    /// polling the hold every 10 ms as the session does.
-    fn debug_requests(debug: bool, presses: &[(u64, bool, bool)]) -> (u8, u8) {
+    #[test]
+    fn holding_esc_on_any_row_opens_the_about_page_instead_of_esc() {
         const MS: u64 = 1_000_000;
-        let mut interpreter = new_interpreter();
-        interpreter.set_debug_gestures(debug);
-        let (mut screens, mut themes) = (0, 0);
-        let end = presses.last().map_or(0, |press| press.0) + 1_000;
-        let mut next = presses.iter().peekable();
-        for ms in (0..=end).step_by(10) {
-            while let Some(&&(at, fn_pressed, touching)) = next.peek()
-                && at <= ms
-            {
+        let at = Duration::from_millis;
+        // The controls row, the F-key row (Fn held), and the extras row (double-tap Fn).
+        for row in [Layer::Controls, Layer::Function, Layer::Extras] {
+            let mut interpreter = new_interpreter();
+            let fn_down = row == Layer::Function;
+            if row == Layer::Function {
+                interpreter
+                    .ingest(&raw_input(10 * MS, true, Vec::new()), None)
+                    .expect("fn frame");
+            }
+            if row == Layer::Extras {
+                for (ms, down) in [(10, true), (100, false), (200, true), (300, false)] {
+                    interpreter
+                        .ingest(&raw_input(ms * MS, down, Vec::new()), None)
+                        .expect("fn frame");
+                }
+            }
+            let press = |interpreter: &mut InputInterpreter, ms: u64, touching: bool| {
                 let contacts = if touching {
-                    vec![contact(1, 1_000, 30)]
+                    vec![contact(1, 4, 8)]
                 } else {
                     Vec::new()
                 };
                 interpreter
-                    .ingest(&raw_input(at * MS, fn_pressed, contacts), None)
-                    .expect("fn frame");
-                next.next();
-            }
-            let now = Duration::from_millis(ms);
-            screens += u8::from(interpreter.take_screensaver_request(now));
-            themes += u8::from(interpreter.take_theme_request());
+                    .ingest_at(&raw_input(ms * MS, fn_down, contacts), None, at(ms))
+                    .expect("Esc frame")
+            };
+            assert_eq!(interpreter.layer(), row);
+            // A quick tap is still Esc, with no fill.
+            press(&mut interpreter, 1_000, true);
+            assert_eq!(interpreter.esc_hold_progress(at(1_100)), None);
+            let tap = press(&mut interpreter, 1_100, false);
+            assert_eq!(tap.actions, [StockAction::Escape], "{row:?}");
+            // Held: the fill starts after ESC_FILL_AFTER, About comes at ESC_HOLD, once.
+            press(&mut interpreter, 2_000, true);
+            assert_eq!(interpreter.esc_hold_progress(at(2_200)), None);
+            let half = interpreter.esc_hold_progress(at(3_650)).expect("filling");
+            assert!((480..=520).contains(&half), "{half}");
+            assert!(!interpreter.take_esc_hold(at(4_900)));
+            assert!(interpreter.take_esc_hold(at(5_000)), "{row:?}");
+            assert!(!interpreter.take_esc_hold(at(5_100)), "once");
+            // The session cancels the touch, so lifting the finger sends no Esc.
+            interpreter.cancel_touches();
+            assert_eq!(interpreter.esc_hold_progress(at(5_100)), None);
+            let release = press(&mut interpreter, 5_200, false);
+            assert!(release.actions.is_empty(), "{:?}", release.actions);
         }
-        (screens, themes)
     }
 
     #[test]
-    fn triple_tap_and_hold_fn_shows_the_test_screen_with_debug_gestures_only() {
-        // Three presses, the third held.
-        let held = [
-            (10, true, false),
-            (100, false, false),
-            (200, true, false),
-            (300, false, false),
-            (400, true, false),
-            (1_200, false, false),
-        ];
-        assert_eq!(debug_requests(true, &held), (1, 0));
-        assert_eq!(debug_requests(false, &held), (0, 0));
-        // A quick third tap is no test screen (it may become a quad-tap).
-        let quick = [
-            (10, true, false),
-            (100, false, false),
-            (200, true, false),
-            (300, false, false),
-            (400, true, false),
-            (480, false, false),
-        ];
-        assert_eq!(debug_requests(true, &quick), (0, 0));
-        // The second press used the bar, or the third came too late.
-        let touched = [
-            (10, true, false),
-            (100, false, false),
-            (200, true, true),
-            (300, false, false),
-            (400, true, false),
-            (1_200, false, false),
-        ];
-        assert_eq!(debug_requests(true, &touched), (0, 0));
-        let late = [
-            (10, true, false),
-            (100, false, false),
-            (200, true, false),
-            (300, false, false),
-            (700, true, false),
-            (1_500, false, false),
-        ];
-        assert_eq!(debug_requests(true, &late), (0, 0));
+    fn a_held_esc_fills_its_plate_in_the_theme() {
+        let mut session = RendererSession::new(
+            DisplayDimensions::new(2_170, 60).expect("bar size"),
+            RequestIds { next: 2 },
+            StockCapabilities::default(),
+        )
+        .expect("renderer session");
+        let plate = session.stock.escape_plate();
+        // Left of the "esc" label, near the bottom (filled first).
+        let x = plate.x + plate.width / 8;
+        #[allow(clippy::cast_possible_truncation)]
+        let pixel = |session: &mut RendererSession| {
+            let at = (50 * session.stride + x * 4) as usize;
+            session.frame.as_mut_slice()[at..at + 3].to_vec()
+        };
+        session
+            .observe_input(raw_input(1, false, vec![contact(1, x, 30)]))
+            .expect("Esc press");
+        session.render().expect("pressed");
+        let pressed = pixel(&mut session);
+        session.now = Duration::from_secs(2);
+        session.render().expect("filling");
+        let filling = pixel(&mut session);
+        assert_ne!(pressed, filling, "the bottom of the plate is filled by now");
+        // The default theme's slider fill (110), two fifths of the way to its label (242).
+        assert_eq!(filling, [162, 162, 162]);
+    }
+
+    /// A full-size session showing the About page.
+    fn about_session() -> RendererSession {
+        let mut session = RendererSession::new(
+            DisplayDimensions::new(2_170, 60).expect("bar size"),
+            RequestIds { next: 2 },
+            StockCapabilities::default(),
+        )
+        .expect("renderer session");
+        session.open_about();
+        assert!(session.about.is_some());
+        session
+    }
+
+    fn about_button_x(session: &RendererSession, wanted: AboutButton) -> f64 {
+        let page = session.about.as_ref().expect("About page");
+        let (_, bounds) = page
+            .buttons(session.stock)
+            .into_iter()
+            .find(|(button, _)| *button == wanted)
+            .expect("button");
+        f64::from(bounds.x + bounds.width / 2)
     }
 
     #[test]
-    fn quad_tap_fn_asks_for_the_next_theme_with_debug_gestures_only() {
-        let quad = [
-            (10, true, false),
-            (100, false, false),
-            (200, true, false),
-            (300, false, false),
-            (400, true, false),
-            (480, false, false),
-            (560, true, false),
-            (640, false, false),
-        ];
-        assert_eq!(debug_requests(true, &quad), (0, 1));
-        assert_eq!(debug_requests(false, &quad), (0, 0));
-        // Two quad-taps in a row: two themes, no test screen.
-        let mut twice = quad.to_vec();
-        twice.extend(
-            quad.iter()
-                .map(|&(at, down, touching)| (at + 1_000, down, touching)),
+    fn about_page_buttons_act_when_released_on_them() {
+        let mut session = about_session();
+        // Pressed, then slid off before lifting: nothing.
+        let restart = about_button_x(&session, AboutButton::Restart);
+        session.about_input(Some(restart));
+        assert_eq!(
+            session.about.as_ref().unwrap().pressed,
+            Some(AboutButton::Restart)
         );
-        assert_eq!(debug_requests(true, &twice), (0, 2));
+        session.about_input(Some(restart + 1_000.0));
+        assert_eq!(session.about.as_ref().unwrap().pressed, None);
+        session.about_input(None);
+        assert!(!session.restart_requested);
+        // Restart asks the session to restart.
+        session.about_input(Some(restart));
+        session.about_input(None);
+        assert!(session.restart_requested);
+        // Done closes it; so does the test screen, which then runs.
+        let done = about_button_x(&session, AboutButton::Done);
+        session.about_input(Some(done));
+        session.about_input(None);
+        assert!(session.about.is_none());
+        session.open_about();
+        let test = about_button_x(&session, AboutButton::TestScreen);
+        session.about_input(Some(test));
+        session.about_input(None);
+        assert!(session.about.is_none());
+        assert!(session.screensaver.is_some());
+    }
+
+    #[test]
+    fn leaving_the_test_screen_goes_back_to_the_about_page() {
+        let mut session = about_session();
+        let test = about_button_x(&session, AboutButton::TestScreen);
+        session.about_input(Some(test));
+        session.about_input(None);
+        assert!(session.screensaver.is_some());
+        // A touch in the middle (the exit zone): back to About, the touch ends there.
+        let outcome = session
+            .observe_input(raw_input(1, false, vec![contact(1, 1_000, 30)]))
+            .expect("exit touch");
+        assert!(outcome.actions.is_empty());
+        assert!(session.screensaver.is_none());
+        assert!(session.about.is_some());
+        session
+            .observe_input(raw_input(2, false, Vec::new()))
+            .expect("release");
+        assert!(
+            session.about.is_some(),
+            "lifting the finger presses nothing"
+        );
+        // Fn: back to About too, and the same press doesn't close it.
+        session.about_input(Some(test));
+        session.about_input(None);
+        assert!(session.screensaver.is_some());
+        session
+            .observe_input(raw_input(3, true, Vec::new()))
+            .expect("fn");
+        assert!(session.screensaver.is_none());
+        assert!(session.about.is_some());
+        // The next Fn press leaves About.
+        session
+            .observe_input(raw_input(4, false, Vec::new()))
+            .expect("fn up");
+        session
+            .observe_input(raw_input(5, true, Vec::new()))
+            .expect("fn again");
+        assert!(session.about.is_none());
+    }
+
+    #[test]
+    fn about_page_takes_the_touches_and_a_new_fn_press_closes_it() {
+        let mut session = about_session();
+        session.render().expect("About frame");
+        let done = about_button_x(&session, AboutButton::Done);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let outcome = session
+            .observe_input(raw_input(1, false, vec![contact(1, done as u32, 30)]))
+            .expect("touch");
+        assert!(outcome.actions.is_empty(), "nothing reaches the bar");
+        assert!(session.about.is_some());
+        session
+            .observe_input(raw_input(2, false, Vec::new()))
+            .expect("release");
+        assert!(session.about.is_none(), "done");
+        session.open_about();
+        session
+            .observe_input(raw_input(3, true, Vec::new()))
+            .expect("fn");
+        assert!(session.about.is_none());
     }
 
     #[test]

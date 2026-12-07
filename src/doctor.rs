@@ -953,6 +953,21 @@ pub fn run(mode: Mode, given: Option<&Path>) -> bool {
     all_good
 }
 
+/// What the startup check finds missing (as the journal lines say it, without the fixes),
+/// for the About page.
+#[must_use]
+pub fn startup_findings() -> Vec<String> {
+    let mut machine = Machine::find(Mode::Startup);
+    let config = Config::load_quietly();
+    let mut findings = check_controls(&mut machine);
+    findings.extend(check_extras(&mut machine, &config));
+    findings
+        .into_iter()
+        .filter(|finding| finding.level != Level::Good)
+        .map(|finding| finding.text)
+        .collect()
+}
+
 fn log(machine: &Machine, sections: &[Section]) {
     for line in startup_lines(machine, sections) {
         eprintln!("{line}");

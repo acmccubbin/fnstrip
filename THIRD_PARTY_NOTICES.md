@@ -2,7 +2,7 @@
 
 fnstrip's own code is under the MIT license in `LICENSE`. It also contains the material
 below. The source fonts and vector files are not shipped; `src/stock_icons.rs`,
-`src/stock_labels.rs`, `src/overlay_labels.rs` and `src/value_glyphs.rs` hold alpha masks
+`src/stock_labels.rs`, `src/overlay_labels.rs`, `src/value_glyphs.rs` and `src/text_glyphs.rs` hold alpha masks
 generated from them.
 
 ## T1Bridge
@@ -48,8 +48,9 @@ Both are under the SIL Open Font License 1.1, whose full text is in the next sec
 Key labels inherited from T1Bridge use [Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1)
 (`extras/otf/Inter-Medium.otf`). The meters' and sliders' digits use
 [Adwaita Sans](https://gitlab.gnome.org/GNOME/adwaita-fonts) 51.0 Medium, via
-`tools/value_glyphs.py`; the startup animation's "fnstrip" wordmark uses Adwaita Sans Bold, via
-`tools/wordmark.py`.
+`tools/value_glyphs.py`, and so does the text the bar writes itself (the About page,
+`src/text_glyphs.rs`), via `tools/text_glyphs.py`; the startup animation's "fnstrip" wordmark
+uses Adwaita Sans Bold, via `tools/wordmark.py`.
 
 Inter: Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
 

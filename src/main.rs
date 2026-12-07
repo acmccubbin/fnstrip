@@ -33,6 +33,9 @@ fn help() -> String {
          \x20                           draw the three rows of your config (or CONFIG) to a PNG\n\
          \x20                           (default {PREVIEW_FILE}), without the Touch Bar\n\
          \x20 --print-default-config    print the built-in default config, every setting explained\n\
+         \x20 --restart                 restart the running fnstrip: it reads the config again,\n\
+         \x20                           and runs a newly installed fnstrip (also on the About page:\n\
+         \x20                           hold Esc for 3 seconds)\n\
          \x20 --render                  render even in a terminal (for debugging, with T1Bridge's\n\
          \x20                           own renderer stopped)\n\
          \x20 -V, --version             print the version\n\
@@ -68,12 +71,15 @@ fn main() -> ExitCode {
             }
         }
         Some("--preview") => preview_command(&arguments[1..]),
-        Some("--render") if arguments.len() == 1 => render(),
+        Some("--restart") if arguments.len() == 1 => restart_command(),
+        Some("--render") if arguments.len() == 1 => render(false),
+        // How a restarting fnstrip starts its replacement.
+        Some("--render") if arguments.len() == 2 && arguments[1] == "--restarted" => render(true),
         None if io::stdin().is_terminal() => {
             let _ = doctor::run(Mode::Interactive, None);
             ExitCode::SUCCESS
         }
-        None => render(),
+        None => render(false),
         Some(_) => usage(&format!(
             "unknown option {}",
             arguments[0].to_string_lossy()
@@ -132,8 +138,47 @@ fn preview_command(arguments: &[OsString]) -> ExitCode {
     }
 }
 
-fn render() -> ExitCode {
-    eprintln!("fnstrip {VERSION} starting (for T1Bridge {T1BRIDGE})");
+/// Asks the running renderer to restart, and waits (briefly) for it to take the request.
+fn restart_command() -> ExitCode {
+    let Some(holder) = instance::holder() else {
+        eprintln!(
+            "fnstrip: no fnstrip is running (to start T1Bridge's: \
+             systemctl --user restart t1-touchbar.service)"
+        );
+        return ExitCode::FAILURE;
+    };
+    let Some(trigger) = instance::restart_trigger_path() else {
+        eprintln!("fnstrip: no XDG_RUNTIME_DIR, so no way to reach the running fnstrip");
+        return ExitCode::FAILURE;
+    };
+    if let Err(error) = std::fs::write(&trigger, b"") {
+        eprintln!("fnstrip: {}: {error}", trigger.display());
+        return ExitCode::FAILURE;
+    }
+    for _ in 0..30 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if !trigger.exists() {
+            println!(
+                "fnstrip: restarting fnstrip {} (PID {})",
+                holder.version, holder.pid
+            );
+            return ExitCode::SUCCESS;
+        }
+    }
+    let _ = std::fs::remove_file(&trigger);
+    eprintln!(
+        "fnstrip: fnstrip {} (PID {}) didn't answer; it may be older than 0.4.0 \
+         (systemctl --user restart t1-touchbar.service restarts any version)",
+        holder.version, holder.pid
+    );
+    ExitCode::FAILURE
+}
+
+fn render(restarted: bool) -> ExitCode {
+    eprintln!(
+        "fnstrip {VERSION} {} (for T1Bridge {T1BRIDGE})",
+        if restarted { "restarted" } else { "starting" }
+    );
     // Never two renderers at once: wait while another one runs.
     let _instance = instance::acquire(VERSION);
     // What's missing on this machine, one line each, in the journal.

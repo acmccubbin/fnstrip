@@ -19,10 +19,11 @@
 # startup_animation = "on" (default: a light show with the fnstrip logo when the renderer
 #               starts; a touch or Fn skips it) or "off". Also above the first [[extras]].
 #
-# debug_gestures = "off" (default) or "on": Fn triple-tap-and-hold shows the test screen
-#               (animations with frame-rate stats; tap to step, the right end or Fn to
-#               leave), and Fn quad-tap switches to the next theme until fnstrip restarts.
-#               Also above the first [[extras]].
+# The About page (hold Esc for 3 seconds, on any row; it also opens by itself when you save
+# a change here) shows the version and whether this file has a mistake or has changed,
+# and has the tools: Restart (to apply changes to this file, such as a new one from the
+# project page) and the test screen. The old debug_gestures setting is no longer needed;
+# it's still accepted, and does nothing.
 #
 # temperature_unit = "c" (default) or "f": the temperature meter in °C or °F. Also above the
 #               first [[extras]].

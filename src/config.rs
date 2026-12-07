@@ -38,9 +38,6 @@ pub struct Config {
     pub theme: Theme,
     /// The temperature meter in °F (`temperature_unit = "f"`); °C by default.
     pub fahrenheit: bool,
-    /// Fn triple-tap-and-hold for the test screen and quad-tap for the next theme
-    /// (`debug_gestures = "on"`); off by default.
-    pub debug_gestures: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -77,7 +74,6 @@ impl Default for Config {
             extras: Vec::new(),
             theme: Theme::DEFAULT,
             fahrenheit: false,
-            debug_gestures: false,
         }
     }
 }
@@ -107,6 +103,15 @@ impl Config {
                 Self::default_config()
             }
         }
+    }
+
+    /// The user's config as `load` reads it, without logging its mistakes (the About page
+    /// reads it while the renderer runs).
+    #[must_use]
+    pub fn load_quietly() -> Self {
+        config_path()
+            .and_then(|path| fs::read_to_string(path).ok())
+            .map_or_else(Self::default_config, |text| Self::parse(&text).0)
     }
 
     /// # Panics
@@ -222,7 +227,11 @@ impl Config {
                 };
             }
             "startup_animation" => self.startup_animation = value.on_off(key)?,
-            "debug_gestures" => self.debug_gestures = value.on_off(key)?,
+            // Until 0.3: Fn gestures for the test screen and themes, which are on the
+            // About page now. Still read, so older configs keep working; it does nothing.
+            "debug_gestures" => {
+                value.on_off(key)?;
+            }
             "temperature_unit" => {
                 self.fahrenheit = match value.text(key)?.to_ascii_lowercase().as_str() {
                     "c" | "celsius" => false,
@@ -491,9 +500,9 @@ mod tests {
 
     #[test]
     fn on_off_settings_take_strings_or_booleans() {
-        assert!(!clean("").debug_gestures);
-        assert!(clean("debug_gestures = \"on\"").debug_gestures);
-        assert!(clean("debug_gestures = true").debug_gestures);
+        // Retired, but still read: older configs have it.
+        assert_eq!(clean("debug_gestures = \"on\""), clean(""));
+        assert_eq!(clean("debug_gestures = true"), clean(""));
         assert!(!clean("startup_animation = false").startup_animation);
         assert!(clean("").startup_animation);
         assert!(Config::default_config().startup_animation);
@@ -590,7 +599,6 @@ mod tests {
         );
         assert_eq!(config.theme, Theme::named("mono").unwrap());
         assert!(config.startup_animation, "a bad value keeps the default");
-        assert!(config.debug_gestures);
         let icons: Vec<_> = config.extras.iter().map(|extra| extra.icon).collect();
         assert_eq!(icons, [ExtraIcon::Cpu, ExtraIcon::Memory]);
         let lines: Vec<_> = problems.iter().map(|problem| problem.line).collect();

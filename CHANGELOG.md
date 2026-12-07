@@ -11,6 +11,29 @@ notes here say so.
 
 ## [Unreleased]
 
+### Added
+
+- The About page: hold Esc for 3 seconds, on any row; the key fills up from the bottom, in
+  the theme's colours, as you hold it (a quick tap is still Esc). It shows the version, and
+  whether your config has a mistake (the first one, by line), has changed since fnstrip
+  started, or the setup is missing something. Its tools: Restart and the test screen. Tap
+  the logo or the text to open the project's page in your browser.
+- The bar notices its config file changing: when it differs from what's running, or has a
+  mistake, the About page opens by itself to say so, with Restart lit to apply it.
+- Restart: fnstrip starts afresh in place (T1Bridge isn't restarted), reading the config
+  again and running a newly installed fnstrip, with the startup animation (if it's on) to
+  show it did. On the About page, or `fnstrip --restart` from a terminal.
+- A small font, so the bar can write its own text.
+- The project page's demo has the About page too (hold Esc), drawn by the same code, and
+  its builder no longer offers `debug_gestures`.
+
+### Changed
+
+- The test screen moved from the debug gestures (triple-tap-and-hold Fn) to the About page,
+  and switching themes with quad-tap Fn is gone: themes come from the config (or the
+  project page's builder). `debug_gestures` is no longer needed; it's still accepted, and
+  does nothing.
+
 ## [0.3.0] - 2026-12-06
 
 ### Added

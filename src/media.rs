@@ -9,8 +9,8 @@
 
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -36,6 +36,9 @@ struct Shared {
     changed: AtomicBool,
     /// `dbus-monitor` is running, so reads follow signals.
     monitored: AtomicBool,
+    /// The running `dbus-monitor`, for `stop`.
+    monitor: Mutex<Option<Child>>,
+    stopping: AtomicBool,
 }
 
 /// Handle to the playback watcher threads.
@@ -74,6 +77,12 @@ impl MediaWatch {
         }
     }
 
+    /// Ends `dbus-monitor` and waits for it, for good (before fnstrip restarts).
+    pub(crate) fn stop(&self) {
+        self.shared.stopping.store(true, Ordering::Relaxed);
+        end_monitor(&self.shared);
+    }
+
     pub(crate) fn playing(&self) -> bool {
         self.shared.watching.load(Ordering::Relaxed) && self.shared.playing.load(Ordering::Relaxed)
     }
@@ -109,12 +118,24 @@ fn read_loop(shared: &Shared) {
 /// Runs `dbus-monitor` for the MPRIS signals and wakes the reader on each one.
 fn listen(shared: &Shared, reader: &thread::Thread) {
     loop {
+        if shared.stopping.load(Ordering::Relaxed) {
+            return;
+        }
         let Some(mut monitor) = start_monitor() else {
             shared.monitored.store(false, Ordering::Relaxed);
             return;
         };
         shared.monitored.store(true, Ordering::Relaxed);
-        if let Some(stdout) = monitor.stdout.take() {
+        let stdout = monitor.stdout.take();
+        *shared
+            .monitor
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(monitor);
+        if shared.stopping.load(Ordering::Relaxed) {
+            end_monitor(shared);
+            return;
+        }
+        if let Some(stdout) = stdout {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
                 if line.starts_with("signal ") && !line.contains("member=NameAcquired") {
@@ -123,11 +144,22 @@ fn listen(shared: &Shared, reader: &thread::Thread) {
                 }
             }
         }
-        let _ = monitor.kill();
-        let _ = monitor.wait();
+        end_monitor(shared);
         shared.monitored.store(false, Ordering::Relaxed);
         reader.unpark();
         thread::sleep(MONITOR_RETRY);
+    }
+}
+
+fn end_monitor(shared: &Shared) {
+    let monitor = shared
+        .monitor
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    if let Some(mut monitor) = monitor {
+        let _ = monitor.kill();
+        let _ = monitor.wait();
     }
 }
 

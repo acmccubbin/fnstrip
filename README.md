@@ -30,8 +30,12 @@ see [tiny-dfr](https://github.com/AsahiLinux/tiny-dfr) from the Asahi Linux proj
   buttons, and live CPU, memory, disk and network graphs, CPU temperature, fan speeds
   and a battery gauge (with a bolt while on power, and the time to empty or full). A lit mic button shows a spectrum,
   a lit camera button its picture, and a lit VPN button its traffic.
-- **Debug gestures** (`debug_gestures = "on"`; off by default): triple-tap Fn and hold for the
-  test screen (animations with frame-rate stats), quad-tap Fn for the next theme (until restart).
+- **About page:** hold Esc for 3 seconds, on any row (it fills up from the bottom as you hold). It shows the version, and
+  whether your config has a mistake or has changed since fnstrip started, and has the tools:
+  **Restart** (reads the config again, and runs a newly installed fnstrip; with the startup
+  animation, if it's on) and the test screen (animations with frame-rate stats). Tap the logo or the text for the project's page in your browser. When
+  you save a changed config, it opens by itself to say so, with Restart ready to apply it.
+  `fnstrip --restart` restarts it from a terminal.
 
 ## Requirements
 

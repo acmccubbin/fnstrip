@@ -97,7 +97,7 @@
       <li><b>Hold fn</b> (or <kbd>F</kbd>) for the F1&ndash;F12 keys. <b>Double-tap fn</b> for your own buttons and meters, and tap the camera, mic or VPN for real examples.</li>
       <li><b>Drag a slider.</b> Brightness really dims this page; the keyboard one lights the keys. Tap the speaker or keyboard icon to switch them off and on.</li>
       <li><b>Tap play</b> for a little tune: the button lights up with its spectrum, as it does on the bar for any player. Previous and next change the track.</li>
-      <li><b>Pick a theme</b> under the bar. <b>Triple-tap fn and hold</b> for the test screen, <b>quad-tap</b> for the next theme (on the bar, these debug gestures are off until you turn them on).</li>
+      <li><b>Pick a theme</b> under the bar. <b>Hold esc for 3 seconds</b> (it fills up) for the About page: Restart, the test screen, and the logo links here.</li>
     </ul>
     <p class="fine">
       <button id="replay" class="link" type="button">Replay the startup animation</button>
@@ -150,9 +150,9 @@
     </figure>
     <figure class="strip">
       <div class="bezel"><video src="media/strip/test-screen.mp4" width="2170" height="60" muted loop playsinline preload="none" aria-label="The test screen's animations with frame-rate stats"></video></div>
-      <figcaption><b>Test screen.</b> Triple-tap Fn and hold, with <code>debug_gestures = "on"</code>:
+      <figcaption><b>Test screen.</b> On the About page (hold Esc for 3 seconds):
         full-colour animations with frame rate, render time and CPU, plus live audio spectra and the
-        camera. Quad-tap Fn steps through the themes.</figcaption>
+        camera.</figcaption>
     </figure>
   </section>
 
@@ -192,7 +192,7 @@
       <ol class="build-steps">
         <li><b>Pick</b> your buttons, or start from a layout. They go live on the bar above (double-tap fn).</li>
         <li><b>Arrange</b> them: drag along your row, or use <b>&lsaquo; &rsaquo;</b>. Toggles fill in from the left, meters from the right, as on the bar.</li>
-        <li><b>Download</b> the config, save it as <code>~/.config/fnstrip/config.toml</code>, and restart the service.</li>
+        <li><b>Download</b> the config and save it as <code>~/.config/fnstrip/config.toml</code>. The bar notices: its About page pops up, and <b>Restart</b> applies it.</li>
       </ol>
       <p class="live-note"><b>Everything you change here goes live on the bar at the top</b>: your
         buttons, their order, the theme, the colours, even what the toggles run. Try your row
@@ -215,7 +215,6 @@
           </select>
         </label>
         <label class="setting"><input id="startup" type="checkbox" checked> Startup animation</label>
-        <label class="setting" title="fn triple-tap-and-hold: test screen; fn quad-tap: next theme"><input id="debug-gestures" type="checkbox"> Debug gestures</label>
         <span class="starters" role="group" aria-label="Start from a layout">
           <span class="muted">Start from</span>
           <button class="chip starter" type="button" data-starter="default" title="What fnstrip shows with no config: the mic and CPU, memory, disk, network and battery">Default</button>
@@ -347,8 +346,8 @@ systemctl --user restart t1-touchbar.service</code></pre>
       <tr><td>Tap the keyboard icon</td><td>Backlight off, then back on to the level it had.</td></tr>
       <tr><td>Hold <kbd>fn</kbd></td><td>Esc and F1&ndash;F12 (or the controls, with <code>default_row = "function"</code>).</td></tr>
       <tr><td>Double-tap <kbd>fn</kbd></td><td>Your extras row. It stays until the next <kbd>fn</kbd> press.</td></tr>
-      <tr><td>Triple-tap <kbd>fn</kbd> and hold</td><td>The test screen: animations with frame rate, render time and CPU. With <code>debug_gestures = "on"</code>.</td></tr>
-      <tr><td>Quad-tap <kbd>fn</kbd></td><td>The next theme, until fnstrip restarts. With <code>debug_gestures = "on"</code>.</td></tr>
+      <tr><td>Hold <kbd>esc</kbd> for 3 seconds, on any row</td><td>The About page (the key fills up as you hold; let go early and it's an ordinary Esc). It shows the version, and whether your config has a mistake or has changed, or the setup is missing something. <b>Restart</b> applies a changed config (and runs a newly installed fnstrip), <b>Test screen</b> shows animations with frame rate, render time and CPU (a tap or <kbd>fn</kbd> brings you back), and the logo opens this page. <kbd>fn</kbd> or <b>done</b> to leave.</td></tr>
+      <tr><td>Save a changed config</td><td>The About page opens by itself, with Restart lit to apply it.</td></tr>
       <tr><td>Touch, or press <kbd>fn</kbd>, during the startup animation</td><td>Skips it.</td></tr>
     </table></div>
     </details>
@@ -360,7 +359,7 @@ systemctl --user restart t1-touchbar.service</code></pre>
       <tr><th>Setting</th><th>Values</th><th>What it does</th></tr>
       <tr><td><code>default_row</code></td><td><code>"controls"</code>, <code>"function"</code></td><td>The row shown with fn up; the other one shows while fn is held.</td></tr>
       <tr><td><code>startup_animation</code></td><td><code>"on"</code>, <code>"off"</code></td><td>The light show when the renderer starts.</td></tr>
-      <tr><td><code>debug_gestures</code></td><td><code>"off"</code>, <code>"on"</code></td><td>Lets the test screen (triple-tap fn and hold) and theme switching (quad-tap fn) through. Off by default.</td></tr>
+      <tr><td><code>debug_gestures</code></td><td><code>"off"</code>, <code>"on"</code></td><td>Retired in 0.4.0: the test screen is on the About page now. Still accepted, and does nothing.</td></tr>
       <tr><td><code>temperature_unit</code></td><td><code>"c"</code>, <code>"f"</code></td><td>The temperature meter in °C (the default) or °F.</td></tr>
       <tr><td><code>theme</code></td><td><code>"default"</code>, <code>"pastel"</code>, <code>"mono"</code>, <code>"rainbow"</code></td><td>The colours of the whole bar, meters included.</td></tr>
       <tr><td><code>[colors]</code></td><td><code>background</code>, <code>plate</code>, <code>pressed</code>, <code>label</code>, <code>dim</code>, <code>lit</code>, <code>lit_pressed</code>, <code>fill</code>, <code>muted</code> = <code>"#rrggbb"</code></td><td>Changes single colours of the theme.</td></tr>

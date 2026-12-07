@@ -259,8 +259,70 @@
     return rustPixels(rust.row(layer));
   }
 
+  // Holding Esc (on any row) for ESC_HOLD opens the About page, as on the bar: its plate
+  // fills from the bottom after ESC_FILL_AFTER, and no Esc is sent.
+  const ESC_HOLD = 3000;
+  const ESC_FILL_AFTER = 300;
+
   function drawRow(plates = layout()) {
     ctx.putImageData(renderRow(plates), 0, 0);
+  }
+
+  /** The bar itself: its row, with a held Esc filling (and opening the About page). */
+  function drawBar() {
+    const held = touch?.escAt != null && state.pressed === 'esc' ? performance.now() - touch.escAt : 0;
+    if (held >= ESC_HOLD) {
+      touch = null;
+      state.pressed = null;
+      openAbout();
+      drawAbout();
+      return;
+    }
+    const filling = held >= ESC_FILL_AFTER;
+    rust?.esc_hold(filling ? 1 : 0, filling ? Math.round(((held - ESC_FILL_AFTER) / (ESC_HOLD - ESC_FILL_AFTER)) * 1000) : 0);
+    drawRow();
+    rust?.esc_hold(0, 0); // only the bar, not the builder's pictures
+  }
+
+  // ---- The About page: the renderer's own (src/about.rs) ------------------------------------
+
+  const REPO = document.querySelector('meta[name="fnstrip-repo"]')?.content ?? 'https://github.com/acmccubbin/fnstrip';
+  // Numbered as the page's about(): 1 done, 2 the logo and text, 3 Restart, 4 Test screen.
+  const about = { open: false, pressed: 0, started: 0, restarting: false };
+
+  function openAbout() {
+    if (!rust || about.open) return;
+    if (intro.running) stopIntro();
+    Object.assign(about, { open: true, pressed: 0, started: 0, restarting: false });
+    say('<b>About</b>: the version and how your config and setup are. Restart applies a changed config, Test screen measures the bar, and the logo opens the project page. fn or done to leave.');
+  }
+
+  function closeAbout() {
+    about.open = false;
+    about.restarting = false;
+  }
+
+  function drawAbout() {
+    if (rust) ctx.putImageData(rustPixels(rust.about(about.pressed, about.restarting ? 1 : 0, chosen.length)), 0, 0);
+  }
+
+  function aboutAction(button) {
+    if (button === 1) {
+      closeAbout();
+    } else if (button === 2) {
+      window.open(REPO, '_blank', 'noopener');
+    } else if (button === 3) {
+      about.restarting = true;
+      say('<b>Restart</b>: fnstrip starts afresh, reading the config again (and running a newly installed fnstrip) <span class="cmd">(fnstrip --restart)</span>');
+      setTimeout(() => {
+        if (!about.restarting) return;
+        closeAbout();
+        if (startup.checked) playIntro();
+      }, 400);
+    } else if (button === 4) {
+      closeAbout();
+      testScreen.start();
+    }
   }
 
   // ---- Meters: made-up readings, fed to the renderer's own meters (src/meters.rs) ----------
@@ -674,13 +736,19 @@
       testScreen.tap(x);
       return;
     }
+    if (about.open) {
+      display.setPointerCapture(event.pointerId);
+      about.started = rust ? rust.about_hit(Math.max(0, Math.round(x))) : 0;
+      about.pressed = about.started;
+      return;
+    }
     const p = plateAt(x);
     if (!p) return;
     display.setPointerCapture(event.pointerId);
     sim.busy += 0.4;
     // The speaker and keyboard icons are buttons: mute, and backlight off/on.
     const iconTap = (p.id === 'volume' || p.id === 'keyboard') && x < p.x + SLIDER_ICON;
-    touch = { plate: p, startX: x, moved: false, muteTap: iconTap };
+    touch = { plate: p, startX: x, moved: false, muteTap: iconTap, escAt: p.id === 'esc' ? performance.now() : null };
     state.pressed = p.slider ? null : p.id;
     if (p.slider && !touch.muteTap) setLevel(p, x);
   });
@@ -694,6 +762,13 @@
       panning.last = now;
       return;
     }
+    if (about.open) {
+      const x = barX(event);
+      if (about.started && x !== null) {
+        about.pressed = rust.about_hit(Math.max(0, Math.round(x))) === about.started ? about.started : 0;
+      }
+      return;
+    }
     if (!touch) return;
     const x = barX(event);
     if (x === null) return;
@@ -702,12 +777,21 @@
     if (Math.abs(x - touch.startX) > 12) touch.moved = true;
     if (p.slider && (!touch.muteTap || touch.moved)) setLevel(p, Math.min(Math.max(x, p.x), p.x + p.w));
     if (!p.slider) state.pressed = x >= p.x && x < p.x + p.w ? p.id : null;
+    // Off Esc, the hold starts over.
+    if (p.id === 'esc') touch.escAt = state.pressed === 'esc' ? touch.escAt ?? performance.now() : null;
   });
 
   function release(event) {
     pointers.delete(event.pointerId);
     if (panning) {
       if (pointers.size < 2) panning = null;
+      return;
+    }
+    if (about.open) {
+      const button = event.type === 'pointerup' ? about.pressed : 0;
+      about.pressed = 0;
+      about.started = 0;
+      if (button) aboutAction(button);
       return;
     }
     if (!touch) return;
@@ -779,14 +863,12 @@
   const FN_DOUBLE_TAP_GAP = 300;
   const fnKey = document.getElementById('fn');
   // Fn taps, as the renderer counts them (FnTaps in src/builtin_renderer.rs): a double-tap
-  // for the extras row, and, as with debug_gestures = "on", a triple-tap-and-hold for the
-  // test screen and a quad-tap for the next theme.
+  // for the extras row.
   let fnDownAt = 0;
   let taps = 0; // quick taps in a row, up to the last release
   let lastTap = -Infinity;
   let before = 0; // taps chained before the current press
   let chainOver = false; // the current press already did its thing
-  let holdTimer = 0;
 
   function fnPress() {
     if (state.fnDown) return;
@@ -794,9 +876,15 @@
     const now = performance.now();
     state.fnDown = true;
     fnKey.classList.add('down');
-    if (testScreen.running) {
-      // A new Fn press leaves the test screen, as on the bar.
-      testScreen.stop();
+    if (testScreen.running || about.open) {
+      // A new Fn press leaves the test screen (back to the About page it was started
+      // from) or the About page, as on the bar.
+      if (testScreen.running) {
+        testScreen.stop();
+        openAbout();
+      } else {
+        closeAbout();
+      }
       chainOver = true;
       before = 0;
       fnDownAt = now;
@@ -807,18 +895,6 @@
     const wasExtras = state.extras;
     state.extras = before === 1;
     if (state.extras && !wasExtras) say('<b>extras row</b>: it stays until the next Fn press');
-    if (before === 2) {
-      holdTimer = setTimeout(() => {
-        if (!state.fnDown) return;
-        chainOver = true;
-        testScreen.start();
-      }, FN_TAP_MAX);
-    } else if (before === 3) {
-      chainOver = true;
-      const names = Object.keys(THEMES);
-      setTheme(names[(names.indexOf(themeName) + 1) % names.length]);
-      say(`<b>theme "${themeName}"</b>: quad-tap fn again for the next (debug_gestures = "on")`);
-    }
     fnDownAt = now;
   }
 
@@ -827,8 +903,7 @@
     const now = performance.now();
     state.fnDown = false;
     fnKey.classList.remove('down');
-    clearTimeout(holdTimer);
-    const wasTap = !chainOver && before <= 3 && now - fnDownAt <= FN_TAP_MAX;
+    const wasTap = !chainOver && now - fnDownAt <= FN_TAP_MAX;
     taps = wasTap ? before + 1 : 0;
     lastTap = wasTap ? now : -Infinity;
     before = 0;
@@ -864,7 +939,7 @@
   document.addEventListener('pointermove', () => { sim.busy += 0.004; }, { passive: true });
 
   // ---- The test screen: the renderer's own (src/screensaver.rs) ---------------------------
-  // Triple-tap fn and hold. Its scenes, frame-rate and render-time stats, buffer counts and
+  // On the About page (hold Esc for 3 seconds). Its scenes, frame-rate and render-time stats, buffer counts and
   // tap zones are the bar's own code, timed by this browser. The
   // page supplies what a scene asks for: your mic, what's playing (the tune), your camera. The
   // CPU figures read the bar's /proc, so here they show "-".
@@ -877,7 +952,7 @@
       if (!rust) return;
       rust.test_start();
       this.running = true;
-      say('<b>test screen</b>: tap the left end for the next scene, the stats for the buffer count, anywhere else (or fn) to leave <span class="cmd">(debug_gestures = "on")</span>');
+      say('<b>test screen</b>: tap the left end for the next scene, the stats for the buffer count, anywhere else (or fn) to go back to About');
     },
     stop() {
       if (!this.running) return;
@@ -900,7 +975,11 @@
       const zone = rust.test_zone(Math.max(0, Math.round(x)));
       if (zone === 0) rust.test_next_scene();
       else if (zone === 1) rust.test_next_buffering();
-      else this.stop();
+      else {
+        // Back to the About page it was started from.
+        this.stop();
+        openAbout();
+      }
     },
     draw(dt) {
       const wants = rust.test_wants();
@@ -1047,9 +1126,10 @@
       music.update(dt);
       camera.update();
       if (testScreen.running) testScreen.draw(dt);
-      else drawRow();
-      if (testScreen.running) {
-        // The test screen owns the bar.
+      else if (about.open) drawAbout();
+      else drawBar();
+      if (testScreen.running || about.open) {
+        // The test screen or the About page owns the bar.
       } else if (intro.frozen !== undefined) {
         drawIntro(intro.frozen);
       } else if (intro.running) {
@@ -1078,7 +1158,6 @@
   const configOut = document.getElementById('config');
   const defaultRow = document.getElementById('default-row');
   const startup = document.getElementById('startup');
-  const debugGestures = document.getElementById('debug-gestures');
   const tiles = {};
   let builderVisible = false;
 
@@ -1309,7 +1388,6 @@
   });
   defaultRow.addEventListener('change', rebuild);
   startup.addEventListener('change', rebuild);
-  debugGestures.addEventListener('change', rebuild);
 
   // ---- Fine-tune colours: [colors] overrides on top of the theme -----------------------------
 
@@ -1465,15 +1543,14 @@
   function configText() {
     const lines = [
       '# fnstrip config, made with the builder on the fnstrip page.',
-      '# Save as ~/.config/fnstrip/config.toml, then:',
-      '#   systemctl --user restart t1-touchbar.service',
+      '# Save as ~/.config/fnstrip/config.toml. fnstrip notices, and its About page offers',
+      '# Restart to apply it (or run: fnstrip --restart).',
       '# Every setting is described in config/default.toml.',
       '',
       `default_row = "${defaultRow.value}"`,
       `startup_animation = "${startup.checked ? 'on' : 'off'}"`,
       `theme = "${themeName}"   # ${Object.keys(THEMES).join(', ')}`,
       `temperature_unit = "${fahrenheit ? 'f' : 'c'}"`,
-      `debug_gestures = "${debugGestures.checked ? 'on' : 'off'}"   # test screen, theme switching`,
     ];
     const changed = Object.keys(COLOR_KEYS).filter((key) => overrides[key]);
     if (changed.length) {

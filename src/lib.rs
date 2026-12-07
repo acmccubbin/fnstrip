@@ -13,12 +13,17 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The `t1bridge` release this is built against: the tag in `Cargo.toml` (a test keeps them in step).
 pub const T1BRIDGE: &str = "v0.1.12";
 
+pub mod about;
 #[cfg(not(target_arch = "wasm32"))]
 mod brightness;
+#[cfg(not(target_arch = "wasm32"))]
+mod browser;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod builtin_renderer;
 pub mod clock;
 pub mod config;
+#[cfg(not(target_arch = "wasm32"))]
+mod config_watch;
 #[cfg(test)]
 mod demo_media;
 #[cfg(not(target_arch = "wasm32"))]
@@ -57,6 +62,8 @@ pub mod spectrum;
 mod stock_icons;
 mod stock_labels;
 pub mod stock_slice;
+mod text;
+mod text_glyphs;
 pub mod theme;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod touch_id_overlay;

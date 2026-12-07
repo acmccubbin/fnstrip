@@ -1,4 +1,4 @@
-//! Triple-tap-and-hold Fn (with `debug_gestures = "on"`): full-colour animations to measure
+//! The test screen (About page → Test screen): full-colour animations to measure
 //! frame rate, render cost and CPU (this renderer and the root `t1-touchbar-hw` service), then
 //! spectrum analysers of the default audio input (microphone or line in) and of the speaker
 //! output, which say so in the middle of the bar when there's no signal, and the built-in
@@ -8,7 +8,7 @@
 //! measured stretch (one scene at one buffer count) is appended to
 //! `$XDG_STATE_HOME/fnstrip/screensaver.log` (default `~/.local/state`). While it runs:
 //! tap the left end for the next scene, tap the stats to change how many frame buffers may
-//! be in flight (1–3), tap anywhere else or press Fn to exit.
+//! be in flight (1–3), tap anywhere else or press Fn to go back to the About page.
 //!
 //! Ideas for tinkering: a scene is a [`Scene`] value, a name, an arm in `render` that fills
 //! the frame, and an entry in [`SCENES`]. Earlier versions also had (see this file's git

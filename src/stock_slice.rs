@@ -914,6 +914,49 @@ impl StockBar {
             .flatten()
     }
 
+    /// Esc being held towards the About page: its plate fills from the bottom up, in the
+    /// theme's fill colour, to `per_mille` thousandths.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an internally invalid draw.
+    pub fn draw_escape_hold(
+        self,
+        frame: &mut Xrgb8888Frame<'_>,
+        per_mille: u32,
+    ) -> Result<(), StockSliceError> {
+        let bounds = self.escape_bounds();
+        let radius = self.scaled_y(PLATE_RADIUS).max(1);
+        self.surface(frame, bounds, self.theme.pressed)?;
+        let filled = bounds.height * per_mille.min(1_000) / 1_000;
+        if filled > 0 {
+            // The slider fill, brought towards the label colour: some themes' fills sit
+            // close to the pressed plate (they're behind a level, not a progress bar).
+            let fill = self
+                .theme
+                .plate_colour(self.theme.fill, bounds.x, self.width);
+            let towards = |from: u8, to: u8| {
+                let (from, to) = (u16::from(from), u16::from(to));
+                u8::try_from((from * 3 + to * 2) / 5).unwrap_or(u8::MAX)
+            };
+            let label = self.theme.label;
+            let colour = Rgb {
+                red: towards(fill.red, label.red),
+                green: towards(fill.green, label.green),
+                blue: towards(fill.blue, label.blue),
+            };
+            stock_art::draw_plate_fill_up(frame, bounds, radius, filled, colour)?;
+        }
+        stock_art::draw_label(frame, bounds, stock_labels::ESC, self.theme.label)?;
+        Ok(())
+    }
+
+    /// Where the Esc plate is (the About page puts "done" there).
+    #[must_use]
+    pub fn escape_plate(self) -> Rectangle {
+        self.escape_bounds()
+    }
+
     fn escape_bounds(self) -> Rectangle {
         self.function_slot(0)
     }

@@ -9,6 +9,7 @@
 use std::cell::RefCell;
 use std::time::Duration;
 
+use fnstrip::about::{AboutButton, AboutPage, Tone};
 use fnstrip::framebuffer::{Rectangle, Rgb, Xrgb8888Frame};
 use fnstrip::intro::Intro;
 use fnstrip::meters::Meter;
@@ -34,6 +35,8 @@ struct Page {
     extras: Vec<ExtraIcon>,
     levels: StockLevels,
     pressed: Option<StockAction>,
+    /// Esc held towards the About page: how full its plate is, in thousandths.
+    esc_hold: Option<u32>,
     /// One meter per meter icon (and the VPN), by `ExtraIcon::NAMES` index, fed by the page.
     meters: Vec<Option<Meter>>,
     /// Whether the battery is on power (for its lit look).
@@ -62,6 +65,7 @@ thread_local! {
         extras: Vec::new(),
         levels: StockLevels::default(),
         pressed: None,
+        esc_hold: None,
         meters: (0..ExtraIcon::NAMES.len())
             .map(|index| icon_at(index).and_then(|icon| Meter::new(icon, None, PLATE)))
             .collect(),
@@ -334,8 +338,82 @@ pub extern "C" fn row(layer: u32) -> *const u8 {
             );
             draw(&mut page.row, |frame| bar.render_live_media(frame, pressed));
         }
+        if let Some(per_mille) = page.esc_hold {
+            draw(&mut page.row, |frame| {
+                bar.draw_escape_hold(frame, per_mille)
+            });
+        }
         to_rgba(&page.row, &mut page.out);
         page.out.as_ptr()
+    })
+}
+
+/// Esc held towards the About page: `held` 1 and its plate `per_mille` full, for the next
+/// `row`s; `held` 0: not held.
+#[unsafe(no_mangle)]
+pub extern "C" fn esc_hold(held: u32, per_mille: u32) {
+    PAGE.with_borrow_mut(|page| page.esc_hold = (held != 0).then_some(per_mille));
+}
+
+// ---- The About page (hold Esc for 3 seconds): the renderer's own --------------------------
+
+const ABOUT_BUTTONS: [AboutButton; 4] = [
+    AboutButton::Done,
+    AboutButton::Website,
+    AboutButton::Restart,
+    AboutButton::TestScreen,
+];
+
+fn about_bar(page: &Page) -> StockBar {
+    StockBar::new(WIDTH, HEIGHT, StockCapabilities::default())
+        .expect("bar size")
+        .with_theme(page.theme)
+}
+
+/// The About page, RGBA. `pressed`: 0 nothing, then 1 done, 2 the website (the logo and
+/// text), 3 Restart, 4 Test screen; `restarting` 1 while Restart runs; `buttons`: how many
+/// extras buttons the config has.
+#[unsafe(no_mangle)]
+pub extern "C" fn about(pressed: u32, restarting: u32, buttons: u32) -> *const u8 {
+    PAGE.with_borrow_mut(|page| {
+        let bar = about_bar(page);
+        let status = if restarting != 0 {
+            "Restarting…".to_owned()
+        } else {
+            match buttons {
+                1 => "config ✓ · 1 button".to_owned(),
+                count => format!("config ✓ · {count} buttons"),
+            }
+        };
+        let about = AboutPage {
+            version: format!("{} · for T1Bridge {}", fnstrip::VERSION, fnstrip::T1BRIDGE),
+            status,
+            tone: Tone::Good,
+            pressed: pressed
+                .checked_sub(1)
+                .and_then(|index| ABOUT_BUTTONS.get(index as usize).copied()),
+        };
+        let theme = page.theme;
+        draw(&mut page.row, |frame| about.draw(frame, bar, theme));
+        to_rgba(&page.row, &mut page.out);
+        page.out.as_ptr()
+    })
+}
+
+/// What's at `x` on the About page, numbered as `about`'s `pressed` (0: nothing).
+#[unsafe(no_mangle)]
+pub extern "C" fn about_hit(x: u32) -> u32 {
+    PAGE.with_borrow(|page| {
+        let about = AboutPage {
+            version: String::new(),
+            status: String::new(),
+            tone: Tone::Good,
+            pressed: None,
+        };
+        about
+            .button_at(about_bar(page), f64::from(x))
+            .and_then(|button| ABOUT_BUTTONS.iter().position(|b| *b == button))
+            .map_or(0, |index| u32::try_from(index + 1).unwrap_or(0))
     })
 }
 
@@ -387,7 +465,7 @@ impl Page {
     }
 }
 
-// ---- The test screen (triple-tap Fn and hold): the renderer's own -------------------------
+// ---- The test screen (About page → Test screen): the renderer's own -----------------------
 
 /// Starts the test screen (as the bar does: up to three frames in flight).
 #[unsafe(no_mangle)]

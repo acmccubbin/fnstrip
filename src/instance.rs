@@ -135,6 +135,21 @@ fn parse_holder(text: &str) -> Option<Holder> {
     Some(Holder { pid, version })
 }
 
+/// `fnstrip --restart` asks the running renderer to restart by creating this file in
+/// `$XDG_RUNTIME_DIR`; the renderer removes it and restarts.
+const RESTART_TRIGGER: &str = "fnstrip-restart";
+
+#[must_use]
+pub fn restart_trigger_path() -> Option<PathBuf> {
+    lock_path().map(|path| path.with_file_name(RESTART_TRIGGER))
+}
+
+/// True once per `fnstrip --restart` request (the renderer polls this).
+#[must_use]
+pub fn take_restart_request() -> bool {
+    restart_trigger_path().is_some_and(|path| fs::remove_file(path).is_ok())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

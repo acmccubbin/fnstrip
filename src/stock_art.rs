@@ -136,6 +136,24 @@ pub(crate) fn draw_plate_fill(
     frame.blend_mask(bounds, &mask, color)
 }
 
+/// The bottom `filled` rows of a rounded plate, keeping its rounded corners.
+pub(crate) fn draw_plate_fill_up(
+    frame: &mut Xrgb8888Frame<'_>,
+    bounds: Rectangle,
+    radius: u32,
+    filled: u32,
+    color: Rgb,
+) -> Result<(), FramebufferError> {
+    let filled = filled.min(bounds.height);
+    if filled == 0 {
+        return Ok(());
+    }
+    let mut mask = plate_mask(bounds.width, bounds.height, radius).to_vec();
+    let empty_rows = (bounds.height - filled) as usize;
+    mask[..empty_rows * bounds.width as usize].fill(0);
+    frame.blend_mask(bounds, &mask, color)
+}
+
 /// Paints what lies outside a rounded plate's corners, to round off a picture drawn
 /// over the whole plate rectangle.
 pub(crate) fn draw_plate_corners(

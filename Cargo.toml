@@ -6,6 +6,7 @@ edition = "2024"
 rust-version = "1.89"
 publish = false
 license = "MIT"
+repository = "https://github.com/acmccubbin/fnstrip"
 
 # Low-level pieces stay upstream, pinned to one t1bridge release.
 # The renderer itself (src/) is a modified copy of t1-touchbar v0.1.12.
