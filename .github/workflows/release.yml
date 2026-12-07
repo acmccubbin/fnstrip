@@ -43,10 +43,16 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - run: cargo test --locked
       - name: Build
-        # T1Bridge's C helper is compiled with CC, so it must be musl's too.
-        env:
-          CC: musl-gcc
-        run: cargo build --release --locked --target "$TARGET"
+        # T1Bridge's C helper is compiled with CC, so it must be musl's too. musl's headers
+        # don't define SCM_PIDFD yet (Linux 6.5); its value is fixed by the kernel, 4, as in
+        # glibc. T1Bridge's build takes no CFLAGS, hence the wrapper.
+        run: |
+          cat > "$RUNNER_TEMP/musl-cc" <<'EOF'
+          #!/bin/sh
+          exec musl-gcc -DSCM_PIDFD=0x04 "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/musl-cc"
+          CC="$RUNNER_TEMP/musl-cc" cargo build --release --locked --target "$TARGET"
       - name: Check the binary
         run: |
           binary="target/$TARGET/release/fnstrip"
