@@ -11,6 +11,13 @@ notes here say so.
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-21
+
+### Changed
+
+- The setup check, the log and the About page show your home directory as `~`, so you can
+  share `fnstrip --check`'s output without your user name in it.
+
 ## [0.4.1] - 2026-12-21
 
 ### Fixed
@@ -186,7 +193,8 @@ every 30 seconds. The `net` meter never counts the T1's own link to the Mac.
 - fnstrip carries a modified copy of T1Bridge's renderer, so T1Bridge fixes to it need merging
   by hand.
 
-[Unreleased]: https://github.com/acmccubbin/fnstrip/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/acmccubbin/fnstrip/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/acmccubbin/fnstrip/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/acmccubbin/fnstrip/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/acmccubbin/fnstrip/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/acmccubbin/fnstrip/compare/v0.2.0...v0.3.0

@@ -282,9 +282,9 @@
         <h3>Download fnstrip and run it</h3>
         <p>One file, for any x86_64 Linux, from the <a class="release-page" href="https://github.com/acmccubbin/fnstrip/releases/latest">latest release</a>. Download it, check it, and run it in a terminal:</p>
         <div class="code-head"><span>terminal</span><span class="actions"><button class="chip copy-code" type="button">Copy</button></span></div>
-        <pre class="code"><code>f=fnstrip-<span class="release-version">0.4.0</span>-x86_64-linux
-curl -LO https://github.com/acmccubbin/fnstrip/releases/download/v<span class="release-version">0.4.0</span>/$f
-curl -LO https://github.com/acmccubbin/fnstrip/releases/download/v<span class="release-version">0.4.0</span>/$f.sha256
+        <pre class="code"><code>f=fnstrip-<span class="release-version">0.4.2</span>-x86_64-linux
+curl -LO https://github.com/acmccubbin/fnstrip/releases/download/v<span class="release-version">0.4.2</span>/$f
+curl -LO https://github.com/acmccubbin/fnstrip/releases/download/v<span class="release-version">0.4.2</span>/$f.sha256
 sha256sum -c $f.sha256 &amp;&amp; chmod +x $f &amp;&amp; ./$f</code></pre>
         <p>Run by hand, fnstrip doesn't draw anything. It checks your setup and lists what works and what's missing, with full paths. Then it asks, one thing at a time, whether to:</p>
         <ul class="ticks">
@@ -401,7 +401,7 @@ systemctl --user restart t1-touchbar.service</code></pre>
       <summary><h3>When something's off</h3></summary>
     <div class="table-wrap"><table>
       <tr><th>You see</th><th>Try</th></tr>
-      <tr><td>Anything</td><td>Run <code>fnstrip</code> in a terminal: it checks the setup and says what's missing and how to fix it. <code>fnstrip --check</code> does the same without questions.</td></tr>
+      <tr><td>Anything</td><td>Run <code>fnstrip</code> in a terminal: it checks the setup and says what's missing and how to fix it. <code>fnstrip --check</code> does the same without questions, and shows your home directory as <code>~</code>, so you can paste its output into a bug report.</td></tr>
       <tr><td>T1Bridge's own bar, not fnstrip</td><td>Check the link (<code>ls -l ~/.config/t1bridge/renderer</code>) and the log: <code>journalctl --user -u t1-touchbar.service -b</code>.</td></tr>
       <tr><td>A button or setting is missing</td><td>Its line has a mistake: the log names the line and says what's wrong.</td></tr>
       <tr><td>Volume or media do nothing</td><td>Set up a desktop provider: run <code>fnstrip</code> in a terminal and it offers to. Media keys need a player that supports MPRIS, which most do.</td></tr>
@@ -489,7 +489,7 @@ systemctl --user restart t1-touchbar.service</code></pre>
 <footer>
   <p>
     fnstrip &middot; MIT licensed &middot; written with Claude, under human direction and testing &middot;
-    <span class="version" hidden><a class="version-link" href="#">v<span class="version-number"></span></a> &middot; </span><a href="#">back to the bar</a><span class="repo-foot" hidden> &middot; <a class="repo-link" href="#install">source on GitHub</a></span>
+    <span class="version" hidden><a class="version-link" href="#">v<span class="version-number"></span></a> &middot; </span><a href="https://github.com/acmccubbin/fnstrip/blob/main/CHANGELOG.md">what's new</a> &middot; <a href="#">back to the bar</a><span class="repo-foot" hidden> &middot; <a class="repo-link" href="#install">source on GitHub</a></span>
   </p>
 </footer>
 
