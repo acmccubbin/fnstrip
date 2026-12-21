@@ -282,9 +282,9 @@
         <h3>Download fnstrip and run it</h3>
         <p>One file, for any x86_64 Linux, from the <a class="release-page" href="https://github.com/acmccubbin/fnstrip/releases/latest">latest release</a>. Download it, check it, and run it in a terminal:</p>
         <div class="code-head"><span>terminal</span><span class="actions"><button class="chip copy-code" type="button">Copy</button></span></div>
-        <pre class="code"><code>f=fnstrip-<span class="release-version">0.4.2</span>-x86_64-linux
-curl -LO https://github.com/acmccubbin/fnstrip/releases/download/v<span class="release-version">0.4.2</span>/$f
-curl -LO https://github.com/acmccubbin/fnstrip/releases/download/v<span class="release-version">0.4.2</span>/$f.sha256
+        <pre class="code"><code>f=fnstrip-<span class="release-version">0.5.0</span>-x86_64-linux
+curl -LO https://github.com/acmccubbin/fnstrip/releases/download/v<span class="release-version">0.5.0</span>/$f
+curl -LO https://github.com/acmccubbin/fnstrip/releases/download/v<span class="release-version">0.5.0</span>/$f.sha256
 sha256sum -c $f.sha256 &amp;&amp; chmod +x $f &amp;&amp; ./$f</code></pre>
         <p>Run by hand, fnstrip doesn't draw anything. It checks your setup and lists what works and what's missing, with full paths. Then it asks, one thing at a time, whether to:</p>
         <ul class="ticks">
@@ -406,8 +406,12 @@ systemctl --user restart t1-touchbar.service</code></pre>
       <tr><td>A button or setting is missing</td><td>Its line has a mistake: the log names the line and says what's wrong.</td></tr>
       <tr><td>Volume or media do nothing</td><td>Set up a desktop provider: run <code>fnstrip</code> in a terminal and it offers to. Media keys need a player that supports MPRIS, which most do.</td></tr>
       <tr><td>A brightness slider moves but nothing changes</td><td>Run <code>fnstrip --check</code>: it tries both lights and says why one can't be set. Version 0.4.0 and older couldn't set the keyboard's on Debian, Ubuntu and Mint: update fnstrip.</td></tr>
+      <tr><td>The brightness slider moves, then jumps back</td><td>GNOME's automatic screen brightness may be undoing it. Turn it off in Settings, or run <code>gsettings set org.gnome.settings-daemon.plugins.power ambient-enabled false</code>.</td></tr>
+      <tr><td>The bar is dark or stuck after sleep</td><td>T1Bridge doesn't support suspend yet, so fnstrip can't either. Restarting the Mac should bring the bar back.</td></tr>
+      <tr><td>Holding Esc doesn't work in an app</td><td>T1Bridge sends Esc as a single tap (<a href="https://github.com/standardagents/t1bridge/issues/71">its issue</a>). In fnstrip, holding it for 3 seconds opens the About page.</td></tr>
+      <tr><td><kbd>fn</kbd> doesn't change the row</td><td>If you use keyd, it may be holding on to the keyboard (<a href="https://github.com/standardagents/t1bridge/issues/55">T1Bridge's issue</a>): try with keyd stopped.</td></tr>
       <tr><td>The camera button stays dark</td><td>It shows the picture from the webcam service in <code>contrib/t1-webcam</code>.</td></tr>
-      <tr><td>Something else</td><td>Create <code>$XDG_RUNTIME_DIR/fnstrip-record</code>: fnstrip then logs events and keeps every frame, so you can replay what happened.</td></tr>
+      <tr><td>Something else</td><td>Create <code>$XDG_RUNTIME_DIR/fnstrip-record</code>: fnstrip then logs events and keeps every frame, so you can replay what happened. Then <a href="https://github.com/acmccubbin/fnstrip/issues/new/choose">open an issue</a> with the output of <code>fnstrip --check</code>.</td></tr>
     </table></div>
     </details>
   </section>
@@ -446,7 +450,7 @@ systemctl --user restart t1-touchbar.service</code></pre>
     <h2>Questions</h2>
     <div class="faq">
       <details><summary>Which Macs does it work on?</summary>
-        <p>MacBook Pros with a T1 chip and a Touch Bar: the 2016 and 2017 models (MacBookPro13,2, 13,3, 14,2 and 14,3), wherever T1Bridge runs. It's tested on a 15&Prime; 2016 so far; reports from the others are welcome.</p></details>
+        <p>MacBook Pros with a T1 chip and a Touch Bar: the 2016 and 2017 models (MacBookPro13,2, 13,3, 14,2 and 14,3), wherever T1Bridge runs. It's developed on a 15&Prime; 2016, and reported working on a 13&Prime; (A1706) with Linux Mint; reports from the others are welcome.</p></details>
       <details id="other-macs"><summary>I have a T2 Intel Mac, or an M1 or M2 MacBook Pro.</summary>
         <p>Those Touch Bars work differently. Use <a href="https://github.com/AsahiLinux/tiny-dfr">tiny-dfr</a>, from the Asahi Linux project: it covers the T2 models and the Apple Silicon MacBook Pros with a Touch Bar (the 13&Prime; M1 and M2; later Macs dropped it).</p></details>
       <details><summary>Does it change how T1Bridge or Touch ID work?</summary>
@@ -471,7 +475,7 @@ systemctl --user restart t1-touchbar.service</code></pre>
       <h2>Free, open, and honest</h2>
       <p><b>MIT licensed</b>, free to use, change and share. The code, the icons it draws with, and the credits for everything it builds on are in the repository.</p>
       <p><b>Built with AI, by a human.</b> fnstrip was written with substantial help from Claude, an AI coding assistant, under the direction of its author, who decided what it should do and tried it out on a real 2016 MacBook Pro. Every change is checked by automated tests too. AI made the code quick to write; it doesn't make it perfect. Read it, question it, and report what's wrong.</p>
-      <p><b>Status: beta.</b> Tested on one machine with T1Bridge v0.1.12. Expect rough edges, and tell us about them.</p>
+      <p><b>Status: beta.</b> Developed on one machine with T1Bridge v0.1.12, and reported working on a second. Expect rough edges, and tell us about them.</p>
     </div>
     <div>
       <h3>Standing on</h3>

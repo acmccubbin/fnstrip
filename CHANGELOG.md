@@ -11,6 +11,21 @@ notes here say so.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-21
+
+### Added
+
+- `fnstrip --check` starts with your system: the Mac's model, distribution, kernel, systemd,
+  desktop and T1Bridge version, so one paste says what a report is about. It says when
+  T1Bridge's version isn't the one this fnstrip is made for.
+- The setup check says when GNOME's automatic screen brightness is on, which may undo the
+  brightness slider, and lists any other display backlights.
+
+### Fixed
+
+- The setup check called the desktop provider fine if its file and tools were there. It now
+  runs it, and says if it fails or can't control the volume (on PulseAudio, say).
+
 ## [0.4.2] - 2026-12-21
 
 ### Changed
@@ -193,7 +208,8 @@ every 30 seconds. The `net` meter never counts the T1's own link to the Mac.
 - fnstrip carries a modified copy of T1Bridge's renderer, so T1Bridge fixes to it need merging
   by hand.
 
-[Unreleased]: https://github.com/acmccubbin/fnstrip/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/acmccubbin/fnstrip/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/acmccubbin/fnstrip/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/acmccubbin/fnstrip/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/acmccubbin/fnstrip/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/acmccubbin/fnstrip/compare/v0.3.0...v0.4.0
