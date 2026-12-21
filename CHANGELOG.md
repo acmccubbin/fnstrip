@@ -11,6 +11,8 @@ notes here say so.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-21
+
 ### Fixed
 
 - The brightness and keyboard backlight sliders on Debian, Ubuntu and Linux Mint, whose
@@ -184,7 +186,8 @@ every 30 seconds. The `net` meter never counts the T1's own link to the Mac.
 - fnstrip carries a modified copy of T1Bridge's renderer, so T1Bridge fixes to it need merging
   by hand.
 
-[Unreleased]: https://github.com/acmccubbin/fnstrip/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/acmccubbin/fnstrip/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/acmccubbin/fnstrip/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/acmccubbin/fnstrip/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/acmccubbin/fnstrip/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/acmccubbin/fnstrip/compare/v0.1.0...v0.2.0
