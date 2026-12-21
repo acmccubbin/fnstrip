@@ -41,7 +41,8 @@ see [tiny-dfr](https://github.com/AsahiLinux/tiny-dfr) from the Asahi Linux proj
 
 - A working T1Bridge install, at the version pinned in `Cargo.toml`.
 - Rust 1.89 or newer, to build from source (or a release binary, below).
-- `brightnessctl` for the brightness and keyboard sliders.
+- For the brightness and keyboard sliders: nothing extra. systemd's logind sets them, with no
+  `sudo`, groups or udev rules (`brightnessctl` is used only if that fails).
 - PipeWire tools (`pw-record`, `wpctl`) for the mic button and spectrum.
 - A T1Bridge desktop provider for volume, mute and media. T1Bridge doesn't ship one;
   `contrib/desktop-provider` has a small generic one (needs `wpctl` and `busctl`).
@@ -151,9 +152,11 @@ downloaded or edited from the project page) before you use it.
 - **At start:** fnstrip logs what's missing (tools, sensors, the desktop provider) to the
   journal, one line each, with the fix.
 - **What it runs and reads:** fnstrip is an ordinary user process (no root, no setuid). Besides
-  your config's commands, it starts only `busctl` (is media playing?), `pw-record` (the mic
+  your config's commands, it starts only `busctl` (is media playing? and setting the
+  brightness, through logind), `pw-record` (the mic
   spectrum while the mic button is lit; the speakers' spectrum while media plays and the
-  controls row shows), `ffmpeg` (the camera, while its button is lit), `brightnessctl`,
+  controls row shows), `ffmpeg` (the camera, while its button is lit),
+  `brightnessctl` (only if logind can't set the brightness),
   `systemctl` and `date`, each without a shell. Sound and pictures are analysed in memory
   and never saved. Touch ID stays entirely T1Bridge's: fnstrip only reads its state file to
   draw the prompt.

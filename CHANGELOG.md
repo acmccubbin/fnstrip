@@ -11,6 +11,20 @@ notes here say so.
 
 ## [Unreleased]
 
+### Fixed
+
+- The brightness and keyboard backlight sliders on Debian, Ubuntu and Linux Mint, whose
+  `brightnessctl` can't go through logind, so setting the keyboard backlight failed with
+  "Permission denied". fnstrip now asks logind itself, which needs no `sudo`, groups or udev
+  rules, and works with T1Bridge's service as it ships. `brightnessctl` is no longer needed;
+  it's only tried if logind fails
+  ([#1](https://github.com/acmccubbin/fnstrip/issues/1), thanks to @chrisjohn155).
+- The setup check called the sliders fine as long as `brightnessctl` was installed. It now
+  tries setting each light (to the level it's already at) and says why if it can't.
+- The setup check offered to set up the desktop provider even with a folder, or a file that
+  isn't executable, in its place, which left volume and media not working. It now says what's
+  wrong and the command that fixes it (also #1).
+
 ## [0.4.0] - 2026-12-06
 
 ### Added

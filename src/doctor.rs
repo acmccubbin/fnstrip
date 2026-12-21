@@ -16,7 +16,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::brightness::Light;
+use crate::brightness::{self, Light};
 use crate::config::{self, Config, ConfigError};
 use crate::desktop_provider::{PROVIDER_ENVIRONMENT, resolve_provider_path};
 use crate::instance;
@@ -92,10 +92,6 @@ struct Tool {
     packages: [&'static str; 3],
 }
 
-const BRIGHTNESSCTL: Tool = Tool {
-    command: "brightnessctl",
-    packages: ["brightnessctl", "brightnessctl", "brightnessctl"],
-};
 const PW_RECORD: Tool = Tool {
     command: "pw-record",
     packages: ["pipewire", "pipewire-bin", "pipewire-utils"],
@@ -288,6 +284,9 @@ struct Machine {
     needs_reload: bool,
     /// The running renderer is out of date.
     needs_restart: bool,
+    /// Whether to try setting the lights. Not as the service starts: it may start before
+    /// logind has the session on screen, and that would log a problem that isn't one.
+    test_lights: bool,
 }
 
 impl Machine {
@@ -324,6 +323,7 @@ impl Machine {
             missing: Vec::new(),
             needs_reload: false,
             needs_restart: false,
+            test_lights: mode != Mode::Startup,
         }
     }
 
@@ -720,7 +720,6 @@ fn name(icon: ExtraIcon) -> &'static str {
 
 fn check_controls(machine: &mut Machine) -> Vec<Finding> {
     let mut findings = Vec::new();
-    let brightnessctl = machine.has(BRIGHTNESSCTL);
     for (light, what, missing) in [
         (
             Light::Display,
@@ -735,11 +734,20 @@ fn check_controls(machine: &mut Machine) -> Vec<Finding> {
         ),
     ] {
         findings.push(match light.device() {
-            Some(device) if brightnessctl => good(format!("{what}: {}", device.display())),
-            Some(device) => problem(format!(
-                "{what}: {}, but brightnessctl isn't installed, so its slider can't set it",
-                device.display()
-            )),
+            Some(device) => {
+                let tested = if machine.test_lights {
+                    brightness::test(light)
+                } else {
+                    Ok(())
+                };
+                match tested {
+                    Ok(()) => good(format!("{what}: {}", device.display())),
+                    Err(error) => problem(format!(
+                        "{what}: {}, but its slider can't set it ({error})",
+                        device.display()
+                    )),
+                }
+            }
             None => note(missing),
         });
     }
@@ -774,13 +782,55 @@ fn check_provider(machine: &mut Machine) -> Finding {
                     good(format!("desktop provider: {}", path.display()))
                 }
             }
-            None => problem(format!(
-                "desktop provider {} is missing, not executable or not an absolute path: \
-                 volume, mute and media buttons are hidden",
-                Path::new(&value).display()
-            )),
+            None => broken_provider(machine, Path::new(&value)),
         },
         None => missing_provider(machine),
+    }
+}
+
+/// The service is set to use the provider at `path`, which can't be used: if it's fnstrip's
+/// and nothing is there, offers to install it.
+fn broken_provider(machine: &Machine, path: &Path) -> Finding {
+    let finding = unusable_provider(path);
+    let ours = machine.bin_dir().map(|bin| bin.join(PROVIDER_NAME));
+    if ours.as_deref() != Some(path) || fs::symlink_metadata(path).is_ok() {
+        return finding;
+    }
+    if machine.mode == Mode::Startup {
+        return finding.tell(machine.in_a_terminal());
+    }
+    finding.offer(
+        format!("Install fnstrip's desktop provider as {}?", path.display()),
+        vec![Step::Write {
+            path: path.to_owned(),
+            text: PROVIDER_SCRIPT,
+            executable: true,
+        }],
+    )
+}
+
+/// Why the provider at `path` can't be used, and what to do about it. fnstrip doesn't move
+/// or change what's there: it may not be ours.
+fn unusable_provider(path: &Path) -> Finding {
+    let shown = path.display();
+    let hidden = "volume, mute and media buttons are hidden";
+    if !path.is_absolute() {
+        return problem(format!(
+            "desktop provider {shown} isn't an absolute path: {hidden}"
+        ));
+    }
+    match fs::metadata(path) {
+        Ok(metadata) if metadata.is_file() => problem(format!(
+            "desktop provider {shown} isn't executable: {hidden}"
+        ))
+        .tell(format!("chmod +x '{shown}'")),
+        Ok(_) => problem(format!(
+            "desktop provider {shown} is a folder, not a program: {hidden}"
+        ))
+        .tell(format!(
+            "move it away, then run fnstrip again to set it up: mv '{shown}' '{shown}.old'"
+        )),
+        Err(_) => problem(format!("desktop provider {shown} is missing: {hidden}")),
     }
 }
 
@@ -804,6 +854,9 @@ fn missing_provider(machine: &mut Machine) -> Finding {
     // The provider needs these; missing ones go on the install line.
     let _ = (machine.has(WPCTL), machine.has(BUSCTL));
     let script = bin.join(PROVIDER_NAME);
+    if script.exists() && resolve_provider_path(Some(script.as_os_str())).is_none() {
+        return unusable_provider(&script);
+    }
     let mut steps = Vec::new();
     if !script.exists() {
         steps.push(Step::Write {
@@ -958,6 +1011,7 @@ pub fn run(mode: Mode, given: Option<&Path>) -> bool {
 #[must_use]
 pub fn startup_findings() -> Vec<String> {
     let mut machine = Machine::find(Mode::Startup);
+    machine.test_lights = true;
     let config = Config::load_quietly();
     let mut findings = check_controls(&mut machine);
     findings.extend(check_extras(&mut machine, &config));
@@ -1235,14 +1289,14 @@ mod tests {
 
     #[test]
     fn names_each_distros_packages() {
-        let tools = [PW_RECORD, BRIGHTNESSCTL, WPCTL];
+        let tools = [WPCTL, PW_RECORD];
         assert_eq!(
             Distro::Arch.install_command(&tools),
-            "sudo pacman -S --needed brightnessctl pipewire wireplumber"
+            "sudo pacman -S --needed pipewire wireplumber"
         );
         assert_eq!(
             Distro::Debian.install_command(&tools),
-            "sudo apt install brightnessctl pipewire-bin wireplumber"
+            "sudo apt install pipewire-bin wireplumber"
         );
         assert_eq!(
             Distro::Fedora.install_command(&[FFMPEG, DBUS_MONITOR]),
@@ -1318,6 +1372,45 @@ mod tests {
     #[test]
     fn startup_check_runs_without_systemd_or_questions() {
         let _ = run(Mode::Startup, None);
+    }
+
+    #[test]
+    fn a_folder_or_plain_file_in_the_providers_place_is_named_not_built_on() {
+        let home = env::temp_dir().join(format!("fnstrip-provider-{}", std::process::id()));
+        let script = home.join(".local/bin").join(PROVIDER_NAME);
+        fs::create_dir_all(&script).unwrap();
+        let mut machine = Machine::find(Mode::Report);
+        machine.home = Some(home.clone());
+        machine.config_home = Some(home.join(".config"));
+        let fix = |finding: &Finding| match &finding.fix {
+            Some(Fix::Tell(command)) => command.clone(),
+            Some(Fix::Offer { .. }) => "offer".to_owned(),
+            None => String::new(),
+        };
+
+        machine.provider = None;
+        let folder = check_provider(&mut machine);
+        machine.provider = Some(script.clone().into_os_string());
+        let folder_set = check_provider(&mut machine);
+        fs::remove_dir(&script).unwrap();
+        let missing_set = check_provider(&mut machine);
+        fs::write(&script, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o644)).unwrap();
+        let plain = check_provider(&mut machine);
+        fs::remove_file(&script).unwrap();
+        machine.provider = None;
+        let absent = check_provider(&mut machine);
+        fs::remove_dir_all(&home).unwrap();
+
+        for finding in [&folder, &folder_set] {
+            assert!(finding.text.contains("is a folder"), "{finding:?}");
+            assert!(fix(finding).contains("mv "), "{finding:?}");
+        }
+        assert!(missing_set.text.contains("is missing"), "{missing_set:?}");
+        assert!(plain.text.contains("isn't executable"), "{plain:?}");
+        assert!(fix(&plain).starts_with("chmod +x "), "{plain:?}");
+        assert_eq!(fix(&missing_set), "offer");
+        assert_eq!(fix(&absent), "offer");
     }
 
     #[test]

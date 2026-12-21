@@ -276,7 +276,7 @@
       <li>
         <h3>Get T1Bridge working</h3>
         <p>fnstrip draws the bar; <a href="https://github.com/standardagents/t1bridge">T1Bridge</a> talks to the hardware. Install it first and check its own bar shows up.</p>
-        <p class="muted">Optional extras: <code>brightnessctl</code> (brightness sliders), PipeWire tools (mic and speaker spectra) and <code>ffmpeg</code> (camera). You don't need to check: the next step says which are missing, and how to install them on your distribution.</p>
+        <p class="muted">Optional extras: PipeWire tools (mic and speaker spectra) and <code>ffmpeg</code> (camera). You don't need to check: the next step says which are missing, and how to install them on your distribution.</p>
       </li>
       <li>
         <h3>Download fnstrip and run it</h3>
@@ -405,7 +405,7 @@ systemctl --user restart t1-touchbar.service</code></pre>
       <tr><td>T1Bridge's own bar, not fnstrip</td><td>Check the link (<code>ls -l ~/.config/t1bridge/renderer</code>) and the log: <code>journalctl --user -u t1-touchbar.service -b</code>.</td></tr>
       <tr><td>A button or setting is missing</td><td>Its line has a mistake: the log names the line and says what's wrong.</td></tr>
       <tr><td>Volume or media do nothing</td><td>Set up a desktop provider: run <code>fnstrip</code> in a terminal and it offers to. Media keys need a player that supports MPRIS, which most do.</td></tr>
-      <tr><td>No brightness sliders</td><td>Install <code>brightnessctl</code>.</td></tr>
+      <tr><td>A brightness slider moves but nothing changes</td><td>Run <code>fnstrip --check</code>: it tries both lights and says why one can't be set. Version 0.4.0 and older couldn't set the keyboard's on Debian, Ubuntu and Mint: update fnstrip.</td></tr>
       <tr><td>The camera button stays dark</td><td>It shows the picture from the webcam service in <code>contrib/t1-webcam</code>.</td></tr>
       <tr><td>Something else</td><td>Create <code>$XDG_RUNTIME_DIR/fnstrip-record</code>: fnstrip then logs events and keeps every frame, so you can replay what happened.</td></tr>
     </table></div>
