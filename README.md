@@ -56,6 +56,8 @@ Get fnstrip one of two ways:
   that runs on any x86_64 Linux, and its checksum. Download it, `chmod +x` it.
 - **From source:** `cargo build --release`; the binary is `target/release/fnstrip`.
 
+What changed in each release: [CHANGELOG.md](CHANGELOG.md).
+
 Then run it in a terminal:
 
 ```sh
@@ -63,7 +65,8 @@ Then run it in a terminal:
 ```
 
 Run by hand, fnstrip doesn't draw anything: it checks your setup and lists what works and what's
-missing, with full paths. Then it offers, asking before each, to:
+missing, with paths (your home directory as `~`, so you can share the output without your
+user name). Then it offers, asking before each, to:
 
 - install itself as `~/.local/bin/fnstrip` and link `~/.config/t1bridge/renderer` to it;
 - write the default config, every setting explained, to `~/.config/fnstrip/config.toml`;

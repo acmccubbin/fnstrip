@@ -327,6 +327,17 @@ impl Machine {
         }
     }
 
+    /// `text` as it's shown: the user's home directory as `~`.
+    fn shown(&self, text: &str) -> String {
+        let Some(home) = &self.home else {
+            return text.to_owned();
+        };
+        // A running program's path has symlinks resolved, so the home may be spelled so too.
+        let mut homes = vec![home.clone()];
+        homes.extend(fs::canonicalize(home).ok().filter(|real| real != home));
+        shorten_home(text, &homes)
+    }
+
     fn bin_dir(&self) -> Option<PathBuf> {
         self.home.as_ref().map(|home| home.join(".local/bin"))
     }
@@ -370,6 +381,40 @@ impl Machine {
 }
 
 /// `name` on `search` (a `PATH`), if it's an executable file.
+/// `text` with each home directory in `homes` as `~`, so the output can be shared without the
+/// user's name. A quoted path keeps its `~` outside the quotes, where the shell expands it.
+fn shorten_home(text: &str, homes: &[PathBuf]) -> String {
+    let in_a_name = |character: char| character.is_alphanumeric() || "/._-".contains(character);
+    let mut text = text.to_owned();
+    for home in homes.iter().filter_map(|home| home.to_str()) {
+        let home = home.trim_end_matches('/');
+        if home.is_empty() {
+            continue;
+        }
+        let mut short = String::new();
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find(home) {
+            let (before, after) = (&rest[..at], &rest[at + home.len()..]);
+            short.push_str(before);
+            let starts = !short.chars().next_back().is_some_and(in_a_name);
+            let ends = after.starts_with('/') || !after.chars().next().is_some_and(in_a_name);
+            rest = after;
+            if !(starts && ends) {
+                short.push_str(home);
+            } else if let (true, Some(inside)) = (short.ends_with('\''), after.strip_prefix('/')) {
+                short.pop();
+                short.push_str("~/'");
+                rest = inside;
+            } else {
+                short.push('~');
+            }
+        }
+        short.push_str(rest);
+        text = short;
+    }
+    text
+}
+
 fn find_command(search: &OsStr, name: &str) -> Option<PathBuf> {
     env::split_paths(search)
         .map(|directory| directory.join(name))
@@ -987,6 +1032,18 @@ pub fn run(mode: Mode, given: Option<&Path>) -> bool {
         .iter()
         .flat_map(|section| &section.findings)
         .all(|finding| finding.level != Level::Problem);
+    for finding in sections
+        .iter_mut()
+        .flat_map(|section| &mut section.findings)
+    {
+        finding.text = machine.shown(&finding.text);
+        match &mut finding.fix {
+            Some(Fix::Tell(text) | Fix::Offer { question: text, .. }) => {
+                *text = machine.shown(text);
+            }
+            None => {}
+        }
+    }
     match mode {
         Mode::Startup => log(&machine, &sections),
         Mode::Report | Mode::Interactive => {
@@ -1018,13 +1075,13 @@ pub fn startup_findings() -> Vec<String> {
     findings
         .into_iter()
         .filter(|finding| finding.level != Level::Good)
-        .map(|finding| finding.text)
+        .map(|finding| machine.shown(&finding.text))
         .collect()
 }
 
 fn log(machine: &Machine, sections: &[Section]) {
     for line in startup_lines(machine, sections) {
-        eprintln!("{line}");
+        eprintln!("{}", machine.shown(&line));
     }
 }
 
@@ -1137,7 +1194,7 @@ fn fix(machine: &mut Machine, sections: Vec<Section>) {
         for step in steps {
             match apply(&step) {
                 Ok(done) => {
-                    println!("  ✓ {done}");
+                    println!("  ✓ {}", machine.shown(&done));
                     changed = true;
                     if let Step::Write { path, .. } = &step
                         && path.ends_with(DROP_IN_NAME)
@@ -1146,7 +1203,7 @@ fn fix(machine: &mut Machine, sections: Vec<Section>) {
                     }
                 }
                 Err(error) => {
-                    println!("  ✗ {error}");
+                    println!("  ✗ {}", machine.shown(&error));
                     break;
                 }
             }
@@ -1411,6 +1468,26 @@ mod tests {
         assert!(fix(&plain).starts_with("chmod +x "), "{plain:?}");
         assert_eq!(fix(&missing_set), "offer");
         assert_eq!(fix(&absent), "offer");
+    }
+
+    #[test]
+    fn the_home_directory_is_shown_as_a_tilde() {
+        let homes = [PathBuf::from("/home/ann"), PathBuf::from("/data/ann/")];
+        for (text, shown) in [
+            (
+                "/home/ann/.config/x → /data/ann/.local/bin/fnstrip",
+                "~/.config/x → ~/.local/bin/fnstrip",
+            ),
+            ("(/home/ann/a) in /home/ann", "(~/a) in ~"),
+            ("chmod +x '/home/ann/my bin/x'", "chmod +x ~/'my bin/x'"),
+            (
+                "/home/anna/x /mnt/home/ann/x /sys/class/leds",
+                "/home/anna/x /mnt/home/ann/x /sys/class/leds",
+            ),
+        ] {
+            assert_eq!(shorten_home(text, &homes), shown);
+        }
+        assert_eq!(shorten_home("/usr/bin", &[PathBuf::from("/")]), "/usr/bin");
     }
 
     #[test]
