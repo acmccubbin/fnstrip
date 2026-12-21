@@ -300,6 +300,17 @@ fn query_status(path: &Path) -> Result<DesktopState, DesktopProviderError> {
     parse_status(&output)
 }
 
+/// The provider's status for the setup check, run with the service's `PATH` as the renderer
+/// would. A slow first answer gets a second try, as the renderer asks every second.
+pub(crate) fn test(path: &Path, search: &OsStr) -> Result<DesktopState, DesktopProviderError> {
+    let ask = || {
+        let mut command = Command::new(path);
+        command.env("PATH", search);
+        run_command(command, &["v1", "status"], true).and_then(|output| parse_status(&output))
+    };
+    ask().or_else(|_| ask())
+}
+
 #[derive(Clone, Copy)]
 enum ProviderOperation {
     Desktop(DesktopAction),
@@ -366,7 +377,14 @@ fn run_provider(
     arguments: &[impl AsRef<OsStr>],
     capture_output: bool,
 ) -> Result<Vec<u8>, DesktopProviderError> {
-    let mut command = Command::new(path);
+    run_command(Command::new(path), arguments, capture_output)
+}
+
+fn run_command(
+    mut command: Command,
+    arguments: &[impl AsRef<OsStr>],
+    capture_output: bool,
+) -> Result<Vec<u8>, DesktopProviderError> {
     command
         .args(arguments)
         .stdin(Stdio::null())

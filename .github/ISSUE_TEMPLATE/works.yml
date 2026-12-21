@@ -1,0 +1,17 @@
+name: It works on my Mac
+description: Tell us which model and distribution it works on.
+body:
+  - type: textarea
+    id: check
+    attributes:
+      label: Output of fnstrip --check
+      description: >-
+        Run `~/.local/bin/fnstrip --check` and paste all of it. On 0.4.2 and older, please add your
+        Mac's model, distribution and T1Bridge version.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything that didn't work, or was hard to set up?

@@ -1,0 +1,41 @@
+name: Something isn't working
+description: A slider, button, meter or the whole bar misbehaves.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting it. If T1Bridge's own bar has the same problem, or the bar stays dark
+        without fnstrip, it's best reported to [T1Bridge](https://github.com/standardagents/t1bridge/issues).
+        Security problems: see [SECURITY.md](https://github.com/acmccubbin/fnstrip/blob/main/SECURITY.md) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens?
+      description: What you did, what you expected, and what you got.
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: Output of fnstrip --check
+      description: >-
+        Run `~/.local/bin/fnstrip --check` and paste all of it. It lists your Mac's model, system and
+        versions, and shows your home directory as `~`. On 0.4.2 and older it doesn't list the
+        system: please add your Mac's model, distribution and T1Bridge version.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: >-
+        `journalctl --user -u t1-touchbar.service -b -o cat | tail -n 50`. Look it over for anything
+        private first.
+      render: text
+  - type: textarea
+    id: workarounds
+    attributes:
+      label: Anything you changed to get it working?
+      description: Workarounds, extra permissions, edited service files. They often show what's wrong.

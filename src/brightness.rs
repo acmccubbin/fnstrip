@@ -21,12 +21,18 @@ pub enum Light {
 
 impl Light {
     pub(crate) fn device(self) -> Option<PathBuf> {
+        self.devices().into_iter().next()
+    }
+
+    /// Every device of this kind, by name; the first is the one used.
+    pub(crate) fn devices(self) -> Vec<PathBuf> {
         let (class, wanted): (&str, fn(&str) -> bool) = match self {
             Self::Display => ("/sys/class/backlight", |_| true),
             Self::Keyboard => ("/sys/class/leds", |name| name.ends_with("kbd_backlight")),
         };
         let mut devices: Vec<PathBuf> = fs::read_dir(class)
-            .ok()?
+            .into_iter()
+            .flatten()
             .filter_map(|entry| entry.ok().map(|entry| entry.path()))
             .filter(|path| {
                 path.file_name()
@@ -35,7 +41,7 @@ impl Light {
             })
             .collect();
         devices.sort();
-        devices.into_iter().next()
+        devices
     }
 
     /// Lowest level a slider sets: the display never goes fully dark.

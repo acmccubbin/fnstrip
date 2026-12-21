@@ -5,14 +5,13 @@ Thanks for looking. fnstrip is small and young, so the most useful help right no
 
 ## Reports
 
-Open an issue with:
+[Open an issue](https://github.com/acmccubbin/fnstrip/issues/new/choose): the form asks for
 
-- your model: `cat /sys/class/dmi/id/product_name` (for example `MacBookPro13,3`);
-- your fnstrip version: `fnstrip --version` (or `~/.local/bin/fnstrip --version`);
-- your T1Bridge version and Linux distribution;
-- what `fnstrip --check` says (it shows paths under your home folder: edit those if you like);
 - what you did, what you expected, and what happened;
-- the log: `journalctl --user -u t1-touchbar.service -b` (look it over for anything
+- what `~/.local/bin/fnstrip --check` says: your Mac's model, your system, the versions, and
+  what works (your home directory is shown as `~`). Up to 0.4.2 it doesn't list the system, so
+  add the model (`cat /sys/class/dmi/id/product_name`), distribution and T1Bridge version;
+- the log: `journalctl --user -u t1-touchbar.service -b -o cat` (look it over for anything
   private first).
 
 "It works on my MacBookPro14,2" is a welcome report too.

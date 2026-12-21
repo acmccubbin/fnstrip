@@ -18,7 +18,9 @@ use std::process::{Command, Stdio};
 
 use crate::brightness::{self, Light};
 use crate::config::{self, Config, ConfigError};
-use crate::desktop_provider::{PROVIDER_ENVIRONMENT, resolve_provider_path};
+use crate::desktop_provider::{
+    self, DesktopCapabilities, PROVIDER_ENVIRONMENT, resolve_provider_path,
+};
 use crate::instance;
 use crate::live::CAMERA_DEVICE;
 use crate::meters;
@@ -26,6 +28,14 @@ use crate::stock_slice::ExtraIcon;
 
 const SERVICE: &str = "t1-touchbar.service";
 const T1BRIDGE_URL: &str = "https://github.com/standardagents/t1bridge";
+/// The computers with a T1 chip and a Touch Bar.
+const T1_MACS: [&str; 4] = [
+    "MacBookPro13,2",
+    "MacBookPro13,3",
+    "MacBookPro14,2",
+    "MacBookPro14,3",
+];
+const GNOME_POWER: &str = "org.gnome.settings-daemon.plugins.power";
 const PROVIDER_SCRIPT: &str = include_str!("../contrib/desktop-provider/fnstrip-desktop-provider");
 const PROVIDER_NAME: &str = "fnstrip-desktop-provider";
 const DROP_IN_NAME: &str = "fnstrip-provider.conf";
@@ -380,7 +390,6 @@ impl Machine {
     }
 }
 
-/// `name` on `search` (a `PATH`), if it's an executable file.
 /// `text` with each home directory in `homes` as `~`, so the output can be shared without the
 /// user's name. A quoted path keeps its `~` outside the quotes, where the shell expands it.
 fn shorten_home(text: &str, homes: &[PathBuf]) -> String {
@@ -415,6 +424,7 @@ fn shorten_home(text: &str, homes: &[PathBuf]) -> String {
     text
 }
 
+/// `name` on `search` (a `PATH`), if it's an executable file.
 fn find_command(search: &OsStr, name: &str) -> Option<PathBuf> {
     env::split_paths(search)
         .map(|directory| directory.join(name))
@@ -461,6 +471,127 @@ impl Finding {
 }
 
 // ---- The checks --------------------------------------------------------------------------
+
+/// The machine in a few lines, so a report says what it's from.
+fn describe_system() -> Vec<Finding> {
+    let read = |path: &str| {
+        fs::read_to_string(path)
+            .ok()
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty())
+    };
+    let model = read("/sys/class/dmi/id/product_name").unwrap_or_else(|| "unknown".to_owned());
+    let mac = if T1_MACS.contains(&model.as_str()) {
+        good(format!("Mac: {model}"))
+    } else {
+        note(format!(
+            "computer: {model}, not a MacBook Pro with a T1 chip ({})",
+            T1_MACS.join(", ")
+        ))
+    };
+    let system = [
+        read("/etc/os-release").and_then(|text| distro_name(&text)),
+        read("/proc/sys/kernel/osrelease").map(|release| format!("kernel {release}")),
+        output("systemctl", &["--version"])
+            .and_then(|text| Some(format!("systemd {}", text.split_whitespace().nth(1)?))),
+        desktop().map(|desktop| format!("{desktop} desktop")),
+    ];
+    vec![
+        mac,
+        good(format!(
+            "system: {}",
+            system.into_iter().flatten().collect::<Vec<_>>().join(", ")
+        )),
+        check_t1bridge_version(t1bridge_version(Path::new("/usr/src"))),
+    ]
+}
+
+/// The distribution and its version, from `/etc/os-release`.
+fn distro_name(text: &str) -> Option<String> {
+    let value = |key: &str| {
+        text.lines()
+            .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
+            .map(|value| value.trim_matches(['"', '\'']))
+            .filter(|value| !value.is_empty())
+    };
+    let name = value("PRETTY_NAME").or_else(|| value("NAME"))?;
+    Some(match value("VERSION_ID") {
+        Some(version) if !name.contains(version) => format!("{name} {version}"),
+        _ => name.to_owned(),
+    })
+}
+
+/// The desktop's name: ours, or over SSH, the one on screen.
+fn desktop() -> Option<String> {
+    env::var("XDG_CURRENT_DESKTOP")
+        .ok()
+        .or_else(|| {
+            output("systemctl", &["--user", "show-environment"])?
+                .lines()
+                .find_map(|line| line.strip_prefix("XDG_CURRENT_DESKTOP="))
+                .map(str::to_owned)
+        })
+        .filter(|desktop| !desktop.is_empty())
+}
+
+/// What `program` prints, if it succeeds.
+fn output(program: &str, arguments: &[&str]) -> Option<String> {
+    let output = Command::new(program)
+        .args(arguments)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// The installed version of t1bridge. Its programs don't say, but its kernel modules' source,
+/// which DKMS builds from, is in a directory named with it (`t1bridge-dkms-0.1.12`).
+fn t1bridge_version(sources: &Path) -> Option<[u32; 3]> {
+    fs::read_dir(sources)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let (package, version) = name.to_str()?.rsplit_once('-')?;
+            package
+                .starts_with("t1bridge")
+                .then(|| parse_version(version))?
+        })
+        .max()
+}
+
+fn parse_version(text: &str) -> Option<[u32; 3]> {
+    let mut numbers = text.trim_start_matches('v').split('.');
+    let version = [
+        numbers.next()?.parse().ok()?,
+        numbers.next()?.parse().ok()?,
+        numbers.next()?.parse().ok()?,
+    ];
+    numbers.next().is_none().then_some(version)
+}
+
+fn check_t1bridge_version(installed: Option<[u32; 3]>) -> Finding {
+    let Some(installed) = installed else {
+        return note(format!(
+            "T1Bridge: couldn't tell its version; this fnstrip is made for {}",
+            crate::T1BRIDGE
+        ));
+    };
+    let [major, minor, patch] = installed;
+    let shown = format!("T1Bridge: v{major}.{minor}.{patch}");
+    if Some(installed) == parse_version(crate::T1BRIDGE) {
+        good(shown)
+    } else {
+        note(format!(
+            "{shown}, but this fnstrip is made for {}: if the bar misbehaves, that may be why",
+            crate::T1BRIDGE
+        ))
+    }
+}
 
 fn check_t1bridge(machine: &mut Machine) -> Vec<Finding> {
     let mut findings = Vec::new();
@@ -763,6 +894,55 @@ fn name(icon: ExtraIcon) -> &'static str {
         .unwrap_or("?")
 }
 
+/// With several display backlights fnstrip can't tell which one is the screen's.
+fn check_other_backlights(devices: &[PathBuf]) -> Option<Finding> {
+    let (used, others) = devices.split_first()?;
+    let name = |path: &PathBuf| {
+        path.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    };
+    (!others.is_empty()).then(|| {
+        note(format!(
+            "this computer has other display backlights: {}. fnstrip uses {}: if its slider \
+             doesn't change the screen, please report it",
+            others.iter().map(name).collect::<Vec<_>>().join(", "),
+            name(used)
+        ))
+    })
+}
+
+/// GNOME's automatic brightness puts its own level back after another program sets one.
+fn check_automatic_brightness() -> Option<Finding> {
+    let gnome = desktop()?.split(':').any(|name| name == "GNOME");
+    let on = || {
+        output("gsettings", &["get", GNOME_POWER, "ambient-enabled"])
+            .is_some_and(|value| value.trim() == "true")
+    };
+    (gnome && has_light_sensor(Path::new("/sys/bus/iio/devices")) && on()).then(|| {
+        note(
+            "GNOME's automatic screen brightness is on: it may undo the brightness slider \
+             after a moment",
+        )
+        .tell(format!(
+            "to turn it off: gsettings set {GNOME_POWER} ambient-enabled false"
+        ))
+    })
+}
+
+/// GNOME has the setting on by default, but it does nothing without a light sensor.
+fn has_light_sensor(devices: &Path) -> bool {
+    let files = |path: &Path| fs::read_dir(path).into_iter().flatten().flatten();
+    files(devices).any(|device| {
+        files(&device.path()).any(|file| {
+            file.file_name()
+                .to_string_lossy()
+                .starts_with("in_illuminance")
+        })
+    })
+}
+
 fn check_controls(machine: &mut Machine) -> Vec<Finding> {
     let mut findings = Vec::new();
     for (light, what, missing) in [
@@ -795,6 +975,10 @@ fn check_controls(machine: &mut Machine) -> Vec<Finding> {
             }
             None => note(missing),
         });
+        if light == Light::Display && machine.mode != Mode::Startup {
+            findings.extend(check_other_backlights(&light.devices()));
+            findings.extend(check_automatic_brightness());
+        }
     }
     findings.push(check_provider(machine));
     let (busctl, dbus_monitor) = (machine.has(BUSCTL), machine.has(DBUS_MONITOR));
@@ -823,14 +1007,58 @@ fn check_provider(machine: &mut Machine) -> Finding {
                          (media)",
                         path.display()
                     ))
-                } else {
+                } else if machine.mode == Mode::Startup {
+                    // The renderer asks it itself, every second.
                     good(format!("desktop provider: {}", path.display()))
+                } else {
+                    let state = desktop_provider::test(&path, &machine.search)
+                        .map(|state| state.capabilities)
+                        .map_err(|error| error.to_string());
+                    tested_provider(&path, ours, state)
                 }
             }
             None => broken_provider(machine, Path::new(&value)),
         },
         None => missing_provider(machine),
     }
+}
+
+/// What the provider at `path` answered: whether it runs, and controls the volume.
+fn tested_provider(
+    path: &Path,
+    ours: bool,
+    answer: Result<DesktopCapabilities, String>,
+) -> Finding {
+    let shown = format!("desktop provider: {}", path.display());
+    let capabilities = match answer {
+        Ok(capabilities) => capabilities,
+        Err(error) => {
+            return problem(format!(
+                "{shown}, but it doesn't work ({error}): volume, mute and media buttons are hidden"
+            ))
+            .tell(format!("to see why: '{}' v1 status", path.display()));
+        }
+    };
+    if !capabilities.contains(DesktopCapabilities::AUDIO) {
+        let finding = problem(format!(
+            "{shown}, but it can't control the volume: the volume slider and mute are hidden"
+        ));
+        return if ours {
+            finding.tell(
+                "to see why: wpctl get-volume @DEFAULT_AUDIO_SINK@ (it needs PipeWire, not \
+                 PulseAudio)",
+            )
+        } else {
+            finding
+        };
+    }
+    // No media is normal: most providers offer it only while a player runs.
+    let media = if capabilities.contains(DesktopCapabilities::MEDIA) {
+        "volume and media work"
+    } else {
+        "volume works; no media player is running"
+    };
+    good(format!("{shown} ({media})"))
 }
 
 /// The service is set to use the provider at `path`, which can't be used: if it's fnstrip's
@@ -999,6 +1227,10 @@ pub fn run(mode: Mode, given: Option<&Path>) -> bool {
     let mut machine = Machine::find(mode);
     let mut sections = Vec::new();
     if mode != Mode::Startup {
+        sections.push(Section {
+            title: "System",
+            findings: describe_system(),
+        });
         sections.push(Section {
             title: "T1Bridge",
             findings: check_t1bridge(&mut machine),
@@ -1468,6 +1700,92 @@ mod tests {
         assert!(fix(&plain).starts_with("chmod +x "), "{plain:?}");
         assert_eq!(fix(&missing_set), "offer");
         assert_eq!(fix(&absent), "offer");
+    }
+
+    #[test]
+    fn names_the_distro_with_its_version_once() {
+        let name = |text| distro_name(text).unwrap();
+        assert_eq!(
+            name("NAME=\"Linux Mint\"\nVERSION_ID=\"23\"\nPRETTY_NAME=\"Linux Mint 23\"\n"),
+            "Linux Mint 23"
+        );
+        assert_eq!(
+            name("PRETTY_NAME=\"Omarchy\"\nVERSION_ID=\"4.6.1\"\n"),
+            "Omarchy 4.6.1"
+        );
+        assert_eq!(name("NAME=Arch\n"), "Arch");
+        assert_eq!(distro_name("ID=x\n"), None);
+    }
+
+    #[test]
+    fn finds_t1bridges_version_and_says_when_it_differs() {
+        let sources = env::temp_dir().join(format!("fnstrip-sources-{}", std::process::id()));
+        for name in ["linux-7.0.0", "t1bridge-dkms-0.1.9", "t1bridge-dkms-0.1.12"] {
+            fs::create_dir_all(sources.join(name)).unwrap();
+        }
+        let found = t1bridge_version(&sources);
+        fs::remove_dir_all(&sources).unwrap();
+        assert_eq!(found, Some([0, 1, 12]));
+        assert_eq!(t1bridge_version(&sources), None);
+
+        let same = parse_version(crate::T1BRIDGE);
+        assert!(same.is_some());
+        assert_eq!(check_t1bridge_version(same).level, Level::Good);
+        let newer = check_t1bridge_version(Some([9, 0, 0]));
+        assert_eq!(newer.level, Level::Note);
+        assert!(newer.text.contains("v9.0.0, but"), "{newer:?}");
+        assert_eq!(check_t1bridge_version(None).level, Level::Note);
+    }
+
+    #[test]
+    fn several_backlights_are_listed() {
+        let device = |name: &str| Path::new("/sys/class/backlight").join(name);
+        assert!(check_other_backlights(&[]).is_none());
+        assert!(check_other_backlights(&[device("gmux_backlight")]).is_none());
+        let two = [device("acpi_video0"), device("intel_backlight")];
+        let finding = check_other_backlights(&two).unwrap();
+        assert!(
+            finding.text.contains("backlights: intel_backlight."),
+            "{finding:?}"
+        );
+        assert!(finding.text.contains("uses acpi_video0"), "{finding:?}");
+    }
+
+    #[test]
+    fn a_provider_is_run_not_just_found() {
+        let directory = env::temp_dir().join(format!("fnstrip-run-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(PROVIDER_NAME);
+        let check = |script: &str| {
+            // Moved into place: a file still open for writing can't be run.
+            let new = directory.join("new");
+            fs::write(&new, format!("#!/bin/sh\n{script}\n")).unwrap();
+            fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::rename(&new, &path).unwrap();
+            let state = desktop_provider::test(&path, OsStr::new("/service/path"));
+            tested_provider(
+                &path,
+                true,
+                state
+                    .map(|state| state.capabilities)
+                    .map_err(|error| error.to_string()),
+            )
+        };
+        let volume = check("[ \"$PATH\" = /service/path ] && echo T1BRIDGE-DESKTOP 1 1 40 0");
+        let both = check("echo T1BRIDGE-DESKTOP 1 3 40 0");
+        let silent = check("echo T1BRIDGE-DESKTOP 1 2 - -");
+        let broken = check("exit 1");
+        fs::remove_dir_all(&directory).unwrap();
+        assert_eq!(volume.level, Level::Good, "{volume:?}");
+        assert!(volume.text.contains("no media player"), "{volume:?}");
+        assert!(both.text.contains("volume and media work"), "{both:?}");
+        assert_eq!(silent.level, Level::Problem);
+        assert!(
+            silent.text.contains("can't control the volume"),
+            "{silent:?}"
+        );
+        assert_eq!(broken.level, Level::Problem);
+        assert!(broken.text.contains("doesn't work"), "{broken:?}");
     }
 
     #[test]

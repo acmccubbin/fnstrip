@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Problems with T1Bridge itself
+    url: https://github.com/standardagents/t1bridge/issues
+    about: Sleep and resume, Touch ID, or a bar that stays dark without fnstrip too.

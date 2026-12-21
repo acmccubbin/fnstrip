@@ -13,8 +13,10 @@ of Apple Inc.
 **Target models:** MacBook Pros with a T1 chip and a Touch Bar, the 2016 and 2017
 models: MacBookPro13,2, MacBookPro13,3, MacBookPro14,2 and MacBookPro14,3.
 
-**Status: beta.** Tested on one machine so far: a 15" 2016 MacBookPro13,3 running T1Bridge
-v0.1.12. Reports from other models are welcome.
+**Status: beta.** Developed on a 15" 2016 MacBookPro13,3 running T1Bridge v0.1.12, and
+[reported working](https://github.com/acmccubbin/fnstrip/issues/1) on a 13" one (A1706) with
+Linux Mint. [Reports](https://github.com/acmccubbin/fnstrip/issues/new/choose) from other models
+are welcome.
 
 On a T2 Intel Mac or an Apple Silicon MacBook Pro with a Touch Bar? Those work differently:
 see [tiny-dfr](https://github.com/AsahiLinux/tiny-dfr) from the Asahi Linux project.
