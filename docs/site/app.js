@@ -124,10 +124,15 @@
 
   // The example rows, as pictures (tools/make_row_pictures.py): the menu, the rows it lists and the
   // ones inside those. Their buttons work as far as opening rows; the others say what they'd run.
+  // But a mic or camera button is the extras row's own one: live, and on or off in both places.
   const ROWS = {};
+  const LIVE = { 'wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle': 'mic', 'webcam toggle': 'camera' };
   for (const [name, row] of Object.entries(window.FNSTRIP_ROWS ?? {})) {
     const back = name.includes('/') ? [{ id: 'back', x: 170, w: 100, back: true }] : [];
-    const buttons = row.buttons.map((button, i) => ({ id: `row${i}`, x: button.x, w: EXTRA_WIDTH, button }));
+    const buttons = row.buttons.map((button, i) => {
+      const live = EXTRAS.find((p) => p.id === LIVE[button.command]);
+      return { id: live?.id ?? `row${i}`, x: button.x, w: EXTRA_WIDTH, button, live };
+    });
     ROWS[name] = Object.assign([ESC, ...back, ...buttons], { row: name, y: row.y, title: row.title });
   }
   const sheets = {};
@@ -247,13 +252,17 @@
       ctx.fillStyle = COLOR.background;
       ctx.fillRect(0, 0, W, H);
       if (sheet.complete && sheet.naturalWidth) ctx.drawImage(sheet, 0, plates.y, W, H, 0, 0, W, H);
-      const down = plates.find((p) => p.id === state.pressed && p.id !== 'esc');
+      const down = plates.find((p) => p.id === state.pressed && p.id !== 'esc' && !p.live);
       if (down) {
         ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
         ctx.fillRect(down.x, 0, down.w, H);
       }
       // Esc is the live one, so holding it fills it up here too.
-      ctx.putImageData(renderRow(EXTRAS), 0, 0, 0, 0, ESC.w, H);
+      const pixels = renderRow(EXTRAS);
+      ctx.putImageData(pixels, 0, 0, 0, 0, ESC.w, H);
+      for (const { x, w, live } of plates.filter((p) => p.live)) {
+        if (rust) ctx.putImageData(pixels, x - live.x, 0, live.x, 0, w, H);
+      }
       return;
     }
     ctx.putImageData(renderRow(plates), 0, 0);
@@ -829,6 +838,7 @@
   }
 
   async function activate(p) {
+    if (p.live) p = p.live;
     if (p.id === 'playpause' || p.id === 'previous' || p.id === 'next') {
       if (p.id === 'playpause') {
         if (music.playing) music.pause(); else music.play();
@@ -859,14 +869,13 @@
       say(`<b>${p.extra.title}</b>: ${p.extra.what}`);
       return;
     }
+    const source = { camera, mic }[p.id];
+    if (source?.starting) return; // the browser is still asking
     const on = !state.lit[p.id];
     say(`<b>${p.id}</b> runs <span class="cmd">sh -c '${escapeHtml(p.extra.command ?? '')}'</span>`);
     try {
-      if (p.id === 'camera') {
-        if (on) await camera.start(); else camera.stop();
-      } else if (p.id === 'mic') {
-        if (on) await mic.start(); else mic.stop();
-      }
+      if (!on) source?.stop();
+      else if (source && !source.ready) await source.start();
       state.lit[p.id] = on;
     } catch (error) {
       say(`<b>${p.id}</b>: the browser didn't allow it (${error.name})`);
