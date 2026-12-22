@@ -15,13 +15,13 @@ use fnstrip::builtin_renderer;
 use fnstrip::config::{self, Config};
 use fnstrip::desktop_provider::{PROVIDER_ENVIRONMENT, resolve_provider_path};
 use fnstrip::doctor::{self, Mode};
-use fnstrip::{T1BRIDGE, VERSION, instance, preview};
+use fnstrip::{BUILD, RELEASE_SOURCE, SOURCE, T1BRIDGE, VERSION, instance, preview};
 
 const PREVIEW_FILE: &str = "fnstrip-preview.png";
 
 fn help() -> String {
     format!(
-        "fnstrip {VERSION}: a Touch Bar renderer for T1 MacBook Pros, on T1Bridge {T1BRIDGE}.\n\n\
+        "fnstrip {BUILD}: a Touch Bar renderer for T1 MacBook Pros, on T1Bridge {T1BRIDGE}.\n\n\
          T1Bridge starts it through ~/.config/t1bridge/renderer. Run by hand in a terminal, it\n\
          checks this machine instead, and offers to set up what's missing.\n\n\
          Settings: ~/.config/fnstrip/config.toml (fnstrip --print-default-config explains them).\n\
@@ -30,7 +30,7 @@ fn help() -> String {
          \x20 --check [CONFIG]          check this machine (and CONFIG instead of your config);\n\
          \x20                           no questions, exits 1 if something's wrong\n\
          \x20 --preview [CONFIG] [-o FILE]\n\
-         \x20                           draw the three rows of your config (or CONFIG) to a PNG\n\
+         \x20                           draw the rows of your config (or CONFIG) to a PNG\n\
          \x20                           (default {PREVIEW_FILE}), without the Touch Bar\n\
          \x20 --print-default-config    print the built-in default config, every setting explained\n\
          \x20 --restart                 restart the running fnstrip: it reads the config again,\n\
@@ -48,7 +48,12 @@ fn main() -> ExitCode {
     let first = arguments.first().and_then(|argument| argument.to_str());
     match first {
         Some("--version" | "-V") => {
-            println!("fnstrip {VERSION} (for T1Bridge {T1BRIDGE})");
+            let source = if RELEASE_SOURCE {
+                format!("the {VERSION} release's source")
+            } else {
+                format!("modified source, not {VERSION}'s release")
+            };
+            println!("fnstrip {BUILD} (for T1Bridge {T1BRIDGE})\nsource {SOURCE}: {source}");
             ExitCode::SUCCESS
         }
         Some("--help" | "-h") => {
@@ -126,7 +131,8 @@ fn preview_command(arguments: &[OsString]) -> ExitCode {
         None => Config::load(),
     };
     let output = output.unwrap_or_else(|| PathBuf::from(PREVIEW_FILE));
-    match preview::write(&config, &output) {
+    // Another config's commands aren't run: it may be one you haven't read yet.
+    match preview::write(&config, given.is_none(), &output) {
         Ok(()) => {
             println!("fnstrip: wrote {}", output.display());
             ExitCode::SUCCESS
@@ -176,11 +182,11 @@ fn restart_command() -> ExitCode {
 
 fn render(restarted: bool) -> ExitCode {
     eprintln!(
-        "fnstrip {VERSION} {} (for T1Bridge {T1BRIDGE})",
+        "fnstrip {BUILD} {} (for T1Bridge {T1BRIDGE})",
         if restarted { "restarted" } else { "starting" }
     );
     // Never two renderers at once: wait while another one runs.
-    let _instance = instance::acquire(VERSION);
+    let _instance = instance::acquire(BUILD);
     // What's missing on this machine, one line each, in the journal.
     let _ = doctor::run(Mode::Startup, None);
     let provider_value = env::var_os(PROVIDER_ENVIRONMENT);

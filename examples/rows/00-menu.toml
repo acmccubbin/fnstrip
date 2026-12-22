@@ -1,0 +1,11 @@
+# A menu: a button for each other file in this folder, in order. fnstrip fills it in, so a row
+# you add or delete comes and goes by itself. Each button's name is the row's `title`, or its
+# file's name.
+#
+# Double-tap Fn and hold for a moment: the menu shows, and stays until you tap a row or press Fn.
+# A quick double-tap always shows your extras row. Without this file, each double-tap shows the
+# next row instead.
+#
+# A button with opens = "menu" shows the menu too.
+
+menu = true

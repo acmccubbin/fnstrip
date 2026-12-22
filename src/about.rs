@@ -285,6 +285,20 @@ mod tests {
         }
     }
 
+    /// A modified build's long name is what a bug report needs: it must not be cut short.
+    #[test]
+    fn a_modified_builds_name_fits() {
+        let done = page().buttons(bar())[0].1;
+        let next = page().buttons(bar())[1].1;
+        let room = next.x
+            - TEXT_MARGIN
+            - (done.x + done.width + WORDMARK_MARGIN)
+            - WORDMARK.width
+            - TEXT_MARGIN;
+        let name = "10.10.10+modified.0123456789abcdef · for T1Bridge v0.1.12";
+        assert_eq!(TEXT.fit(name, room), name);
+    }
+
     #[test]
     fn buttons_fit_in_order_without_overlapping() {
         let buttons = page().buttons(bar());

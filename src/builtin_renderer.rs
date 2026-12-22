@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::Path;
 use std::sync::Arc;
 use std::thread;
@@ -62,6 +63,14 @@ const ENROLLMENT_PROGRESS_DURATION: Duration = Duration::from_millis(220);
 /// after it.
 const FN_TAP_MAX: Duration = Duration::from_millis(300);
 const FN_DOUBLE_TAP_GAP: Duration = Duration::from_millis(300);
+/// Holding the second press of a double-tap this long shows the menu of rows, if there is one:
+/// longer than any tap, so a plain double-tap never flashes it.
+const FN_MENU_HOLD: Duration = Duration::from_millis(350);
+/// The About page ignores touches for this long after it opens, so the finger that opened it
+/// (with Esc, right where Done is) doesn't press anything...
+const ABOUT_PAUSE: Duration = Duration::from_millis(1_500);
+/// ...and for this long after an ignored finger lifts, since a lifting finger can bounce.
+const ABOUT_LIFT_PAUSE: Duration = Duration::from_millis(700);
 /// Holding Esc this long opens the About page instead of sending Esc.
 const ESC_HOLD: Duration = Duration::from_secs(3);
 /// When the Esc plate starts filling towards [`ESC_HOLD`].
@@ -131,7 +140,24 @@ enum SessionEnd {
     Restart,
 }
 
+/// One row of extras buttons: its worker, and its buttons' live faces (each row keeps its
+/// own, so its meters have their history when it shows).
+struct ExtrasRow {
+    name: String,
+    extras: Extras,
+    faces: LiveFaces,
+}
+
 /// Runs the built-in renderer and reconnects forever with capped backoff.
+///
+/// t1bridge's launcher starts a renderer once: if it exits, t1bridge draws its own bar until
+/// the service restarts. So a crash (a panic in here) restarts fnstrip in place, as the
+/// About page's Restart does, unless it keeps crashing.
+///
+/// # Panics
+///
+/// Goes on with a panic from the renderer once there have been [`MAX_CRASH_RESTARTS`]
+/// restarts within [`CRASH_WINDOW`], so t1bridge's own bar takes over.
 pub fn run_forever(provider_path: Option<&Path>) -> ! {
     let mut provider = provider_path.and_then(DesktopProvider::start);
     let config = Config::load();
@@ -141,27 +167,49 @@ pub fn run_forever(provider_path: Option<&Path>) -> ! {
         theme: config.theme,
         fahrenheit: config.fahrenheit,
     };
-    let extras = Extras::start(config.extras.clone());
+    let rows: Vec<(String, Extras)> = config
+        .all_rows()
+        .map(|(name, extras)| (name.to_owned(), Extras::start(name, extras.to_vec())))
+        .collect();
+    let at_login = config.all_rows().flat_map(|(_, extras)| extras);
+    crate::extras::run_at_login(
+        at_login
+            .filter_map(|extra| extra.at_login.clone())
+            .collect(),
+    );
     // Once per start, not on every reconnect (such as after sleep).
     let mut intro_pending = config.startup_animation;
     let mut media = MediaWatch::start().map(Arc::new);
     let mut delay = INITIAL_RECONNECT_DELAY;
     loop {
-        match t1_platform::diagnostics::observe(
-            t1_platform::diagnostics::Component::Renderer,
-            t1_platform::diagnostics::Stage::RendererConnect,
-            || {
-                run_once(
-                    provider.as_ref(),
-                    &extras,
-                    settings,
-                    &config,
-                    &mut intro_pending,
-                    media.as_ref(),
-                )
-            },
-        ) {
-            Ok(SessionEnd::Restart) => {
+        let session = AssertUnwindSafe(|| {
+            t1_platform::diagnostics::observe(
+                t1_platform::diagnostics::Component::Renderer,
+                t1_platform::diagnostics::Stage::RendererConnect,
+                || {
+                    run_once(
+                        provider.as_ref(),
+                        &rows,
+                        settings,
+                        &config,
+                        &mut intro_pending,
+                        media.as_ref(),
+                    )
+                },
+            )
+        });
+        // `Ok`: a restart that was asked for; `Err`: a crash.
+        let end = match catch_unwind(session) {
+            Ok(Ok(SessionEnd::Restart)) => Some(Ok(())),
+            Ok(Err(error)) => {
+                eprintln!("t1-touchbar: {error}; reconnecting");
+                None
+            }
+            Err(panic) => Some(Err(panic)),
+        };
+        match end {
+            None => {}
+            Some(end) => {
                 // The connection is closed (it went with the session). Stop the helpers
                 // this process runs, so none is left behind, then start afresh.
                 drop(provider.take());
@@ -169,14 +217,29 @@ pub fn run_forever(provider_path: Option<&Path>) -> ! {
                     media.stop();
                 }
                 wait_for_children(CHILDREN_GRACE);
-                restart();
+                let crashes = end.map_or_else(
+                    |panic| {
+                        let before = std::env::var(CRASHES_VARIABLE).unwrap_or_default();
+                        let Some(crashes) = crashes_with(&before, crate::custom::now()) else {
+                            eprintln!(
+                                "fnstrip: crashed again after {MAX_CRASH_RESTARTS} restarts; \
+                                 leaving the bar to T1Bridge (please report this: \
+                                 https://github.com/acmccubbin/fnstrip/issues)"
+                            );
+                            resume_unwind(panic)
+                        };
+                        eprintln!("fnstrip: crashed (the message above says where)");
+                        Some(crashes)
+                    },
+                    |()| None,
+                );
+                restart(crashes.as_deref());
                 // Still here: carry on as before.
                 provider = provider_path.and_then(DesktopProvider::start);
                 media = MediaWatch::start().map(Arc::new);
                 delay = INITIAL_RECONNECT_DELAY;
                 continue;
             }
-            Err(error) => eprintln!("t1-touchbar: {error}; reconnecting"),
         }
         thread::sleep(delay);
         delay = next_reconnect_delay(delay);
@@ -193,33 +256,31 @@ fn about_status(running: Option<&Config>) -> (String, Tone) {
             Tone::Restart,
         );
     }
-    let on_disk = match crate::config::config_path().map(std::fs::read_to_string) {
-        Some(Ok(text)) => {
-            let (config, problems) = Config::parse(&text);
-            if let Some(first) = problems.first() {
-                let more = match problems.len() {
-                    1 => String::new(),
-                    count => format!(" (and {} more)", count - 1),
-                };
-                return (format!("config: {first}{more}"), Tone::Warn);
-            }
-            config
-        }
-        Some(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-            Config::default_config()
-        }
-        Some(Err(error)) => return (format!("config: {error}"), Tone::Warn),
-        None => Config::default_config(),
-    };
+    let (on_disk, problems) = Config::read();
+    if let Some(first) = problems.first() {
+        let more = match problems.len() {
+            1 => String::new(),
+            count => format!(" (and {} more)", count - 1),
+        };
+        let file = first.path.file_stem().unwrap_or_default();
+        return (
+            format!("{}: {}{more}", file.to_string_lossy(), first.message),
+            Tone::Warn,
+        );
+    }
     if running.is_some_and(|running| *running != on_disk) {
         return (
             "The config has changed: Restart to apply it".to_owned(),
             Tone::Restart,
         );
     }
-    let buttons = match on_disk.extras.len() {
+    let buttons = match on_disk.all_rows().map(|(_, extras)| extras.len()).sum() {
         1 => "1 button".to_owned(),
         count => format!("{count} buttons"),
+    };
+    let buttons = match on_disk.rows.len() {
+        0 => buttons,
+        more => format!("{buttons} in {} rows", more + 1),
     };
     match crate::doctor::startup_findings().as_slice() {
         [] => (format!("config ✓ · {buttons} · setup ✓"), Tone::Good),
@@ -289,20 +350,46 @@ fn child_processes() -> Vec<String> {
         .collect()
 }
 
+/// A crashing renderer restarts itself at most this many times in [`CRASH_WINDOW`] seconds.
+const MAX_CRASH_RESTARTS: usize = 3;
+const CRASH_WINDOW: u64 = 30 * 60;
+/// Hands the times of the crashes so far (Unix seconds, separated by commas) to the restarted
+/// fnstrip.
+const CRASHES_VARIABLE: &str = "FNSTRIP_CRASHES";
+
+/// The crashes in `before` that still count, with one more at `now`; None if there have been
+/// too many to restart again.
+fn crashes_with(before: &str, now: u64) -> Option<String> {
+    let mut recent: Vec<u64> = before
+        .split(',')
+        .filter_map(|time| time.parse().ok())
+        .filter(|time| now.saturating_sub(*time) < CRASH_WINDOW)
+        .collect();
+    if recent.len() >= MAX_CRASH_RESTARTS {
+        return None;
+    }
+    recent.push(now);
+    let recent: Vec<String> = recent.iter().map(u64::to_string).collect();
+    Some(recent.join(","))
+}
+
 /// Replaces this process with a fresh fnstrip (same PID, so t1bridge's launcher carries on):
 /// it reads the config again and, if a new fnstrip was installed, runs that. It's started
 /// the way t1bridge started this one (through its renderer link). Returns only if that
-/// fails, and then this one carries on.
-fn restart() {
+/// fails, and then this one carries on. `crashes`: the crashes so far, if it's for one.
+fn restart(crashes: Option<&str>) {
     use std::os::unix::process::CommandExt as _;
     eprintln!("fnstrip: restarting");
     let program = std::env::args_os()
         .next()
         .filter(|program| !program.is_empty())
         .unwrap_or_else(|| "fnstrip".into());
-    let error = std::process::Command::new(&program)
-        .args(["--render", "--restarted"])
-        .exec();
+    let mut command = std::process::Command::new(&program);
+    command.args(["--render", "--restarted"]);
+    if let Some(crashes) = crashes {
+        command.env(CRASHES_VARIABLE, crashes);
+    }
+    let error = command.exec();
     eprintln!(
         "fnstrip: couldn't restart ({}: {error}); carrying on",
         Path::new(&program).display()
@@ -311,7 +398,7 @@ fn restart() {
 
 fn run_once(
     provider: Option<&DesktopProvider>,
-    extras: &Extras,
+    rows: &[(String, Extras)],
     settings: Settings,
     config: &Config,
     intro_pending: &mut bool,
@@ -332,9 +419,9 @@ fn run_once(
     )?;
     session.set_function_row_first(settings.function_row_first);
     session.set_theme(settings.theme);
-    session.live_faces.set_fahrenheit(settings.fahrenheit);
     session.running_config = Some(config.clone());
-    session.set_extras(extras.clone());
+    session.set_rows(rows, settings.fahrenheit);
+    session.input.fn_taps.menu = config.menu_index();
     session.media = media.cloned();
     session.max_buffers = ack.max_buffers;
     session.register(&connection)?;
@@ -367,7 +454,6 @@ fn run_once(
             );
             session.submit_if_ready(&connection)?;
         }
-        session.set_extras_status(extras.status());
         session.sync_extras_visibility();
         session.submit_if_ready(&connection)?;
         if let Some(envelope) = connection.try_receive_service(Some(dimensions))? {
@@ -638,9 +724,12 @@ struct RendererSession {
     next_frame_id: u64,
     request_ids: RequestIds,
     pending: BTreeMap<u32, PendingRequest>,
-    extras: Option<Extras>,
+    /// The rows of extras buttons, in the order Fn shows them, and the current one.
+    rows: Vec<ExtrasRow>,
+    row: usize,
     extras_visible: bool,
-    live_faces: LiveFaces,
+    /// The speakers' spectrum, on the controls row.
+    speakers: LiveFaces,
     live_faces_drawn: Duration,
     /// Watches whether media plays, for the play/pause button (none in tests).
     media: Option<Arc<MediaWatch>>,
@@ -672,6 +761,8 @@ struct RendererSession {
     about: Option<AboutPage>,
     /// The touch on the About page, while it lasts.
     about_touch: Option<AboutTouch>,
+    /// The About page ignores touches until then: see [`ABOUT_PAUSE`].
+    about_ready_at: Duration,
     /// The config this process started with, to tell whether the file has changed.
     running_config: Option<Config>,
     /// Restart fnstrip once this session winds down.
@@ -727,9 +818,10 @@ impl RendererSession {
             next_frame_id: FIRST_FRAME_ID,
             request_ids,
             pending: BTreeMap::new(),
-            extras: None,
+            rows: Vec::new(),
+            row: 0,
             extras_visible: false,
-            live_faces: LiveFaces::default(),
+            speakers: LiveFaces::default(),
             media: None,
             live_faces_drawn: Duration::ZERO,
             display_light: None,
@@ -748,6 +840,7 @@ impl RendererSession {
             shown: None,
             about: None,
             about_touch: None,
+            about_ready_at: Duration::ZERO,
             running_config: None,
             restart_requested: false,
         })
@@ -997,24 +1090,34 @@ impl RendererSession {
         if self.about.is_some() {
             if frame.fn_pressed && !self.input.fn_pressed && !back_to_about {
                 self.close_about();
-            } else if !self.input.wait_for_touch_release {
+            } else {
                 let touch = frame
                     .contacts
                     .iter()
                     .find(|contact| contact.tip)
                     .map(|contact| f64::from(contact.x));
-                self.about_input(touch);
+                self.about_touched(touch);
             }
             // Nothing reaches the bar underneath.
             frame.contacts.clear();
-        }
-        if self.display_off || self.input.wait_for_touch_release {
+        } else if self.display_off || self.input.wait_for_touch_release {
             self.input.wait_for_touch_release = frame.contacts.iter().any(|contact| contact.tip);
             frame.contacts.clear();
         }
         let outcome = self.input.ingest_at(&frame, self.overlay_state, self.now)?;
+        self.sync_row();
         self.take_about_requests();
         Ok(outcome)
+    }
+
+    /// Shows the menu of rows once Fn has been held long enough.
+    fn advance_menu(&mut self) {
+        let touching = !self.input.is_idle();
+        let pressed = self.input.fn_pressed;
+        if self.input.fn_taps.hold(self.now, pressed, touching) {
+            self.sync_row();
+            self.dirty = true;
+        }
     }
 
     /// Opens the About page once Esc has been held long enough, and keeps the Esc plate's
@@ -1037,6 +1140,7 @@ impl RendererSession {
         self.stop_intro("stopped (About)");
         self.about = Some(self.about_page());
         self.about_touch = None;
+        self.about_ready_at = self.now.saturating_add(ABOUT_PAUSE);
         self.dirty = true;
     }
 
@@ -1072,10 +1176,25 @@ impl RendererSession {
     fn about_page(&self) -> AboutPage {
         let (status, tone) = about_status(self.running_config.as_ref());
         AboutPage {
-            version: format!("{} · for T1Bridge {}", crate::VERSION, crate::T1BRIDGE),
+            version: format!("{} · for T1Bridge {}", crate::BUILD, crate::T1BRIDGE),
             status,
             tone,
             pressed: None,
+        }
+    }
+
+    /// Passes a touch at `x` (None: no touch) to the About page, unless it's too soon after
+    /// the page opened, or the finger was already down then.
+    fn about_touched(&mut self, touch: Option<f64>) {
+        if touch.is_some() && self.about_touch.is_none() && self.now < self.about_ready_at {
+            self.input.wait_for_touch_release = true;
+        }
+        if !self.input.wait_for_touch_release {
+            self.about_input(touch);
+        } else if touch.is_none() {
+            self.input.wait_for_touch_release = false;
+            let settled = self.now.saturating_add(ABOUT_LIFT_PAUSE);
+            self.about_ready_at = self.about_ready_at.max(settled);
         }
     }
 
@@ -1341,9 +1460,12 @@ impl RendererSession {
                 Ok(())
             }
             StockAction::Extra(index) => {
-                if let Some(extras) = &self.extras {
-                    extras.run(usize::from(index));
-                }
+                self.tap_extra(usize::from(index));
+                Ok(())
+            }
+            StockAction::Back => {
+                self.input.fn_taps.row = self.input.fn_taps.parent(self.row);
+                self.sync_row();
                 Ok(())
             }
             StockAction::SetLevel(SliderKind::Volume, value) => {
@@ -1575,8 +1697,10 @@ impl RendererSession {
             .map_err(|_| BuiltinRendererError::Frame)?;
         if levels.extras_live != 0 {
             for index in (0..16).filter(|index| levels.extras_live & (1 << index) != 0) {
-                if let Some(bounds) = self.stock.extra_bounds(index) {
-                    self.live_faces.draw(
+                if let Some(bounds) = self.stock.extra_bounds(index)
+                    && let Some(row) = self.rows.get_mut(self.row)
+                {
+                    row.faces.draw(
                         self.frame.as_mut_slice(),
                         self.stride as usize,
                         index,
@@ -1597,7 +1721,7 @@ impl RendererSession {
             && levels.media_live
             && let Some(bounds) = self.stock.play_pause_bounds()
         {
-            self.live_faces.draw_speakers(
+            self.speakers.draw_speakers(
                 self.frame.as_mut_slice(),
                 self.stride as usize,
                 bounds,
@@ -1732,18 +1856,90 @@ impl RendererSession {
     }
 
     fn set_theme(&mut self, theme: Theme) {
-        self.live_faces.set_theme(theme);
+        self.speakers.set_theme(theme);
+        for row in &mut self.rows {
+            row.faces.set_theme(theme);
+        }
         self.stock = self.stock.with_theme(theme);
         self.input.set_stock(self.stock);
         self.dirty = true;
     }
 
-    /// Adopts the configured extras buttons (layout from their icons).
-    fn set_extras(&mut self, extras: Extras) {
-        self.stock = self.stock.with_extras(extras.icons());
-        self.input.set_stock(self.stock);
-        self.extras = Some(extras);
+    /// Adopts the configured rows of extras buttons.
+    fn set_rows(&mut self, rows: &[(String, Extras)], fahrenheit: bool) {
+        self.rows = rows
+            .iter()
+            .map(|(name, extras)| {
+                let mut faces = LiveFaces::default();
+                faces.set_theme(self.stock.theme());
+                faces.set_fahrenheit(fahrenheit);
+                ExtrasRow {
+                    name: name.clone(),
+                    extras: extras.clone(),
+                    faces,
+                }
+            })
+            .collect();
+        self.row = 0;
+        let position = |name: &str| self.rows.iter().position(|row| row.name == name);
+        let parents: Vec<Option<usize>> = self
+            .rows
+            .iter()
+            .map(|row| position(row.name.rsplit_once('/')?.0))
+            .collect();
+        self.input.fn_taps.rows = parents.iter().filter(|parent| parent.is_none()).count();
+        self.input.fn_taps.parents = parents;
+        self.stock = self.with_row(self.stock);
+        self.input.switch_stock(self.stock);
         self.dirty = true;
+    }
+
+    /// `stock` with the current row's buttons (their layout comes from their icons and
+    /// sides).
+    fn with_row(&self, stock: StockBar) -> StockBar {
+        match self.rows.get(self.row) {
+            Some(row) => stock
+                .with_extras(row.extras.icons())
+                .with_sides(row.extras.sides())
+                .with_back(self.input.fn_taps.parent(self.row).is_some()),
+            None => stock,
+        }
+    }
+
+    /// A tap on the current row's button `index`: opens its row, or runs its command.
+    fn tap_extra(&mut self, index: usize) {
+        let Some(row) = self.rows.get(self.row) else {
+            return;
+        };
+        let button = row.extras.buttons().get(index);
+        let Some(name) = button.and_then(|button| button.opens.as_deref()) else {
+            row.extras.run(index);
+            return;
+        };
+        if let Some(target) = self.rows.iter().position(|row| row.name == name) {
+            self.input.fn_taps.row = Some(target);
+            self.sync_row();
+        }
+    }
+
+    /// Shows the row of extras buttons that Fn or a button chose, if it isn't the current
+    /// one. Called before anything is drawn, so the old row never shows in its place.
+    fn sync_row(&mut self) {
+        let Some(wanted) = self.input.fn_taps.row else {
+            return;
+        };
+        if wanted == self.row || wanted >= self.rows.len() {
+            return;
+        }
+        if self.extras_visible {
+            self.extras_visible = false;
+            self.rows[self.row].extras.set_visible(false);
+        }
+        self.row = wanted;
+        self.stock = self.with_row(self.stock);
+        self.input.switch_stock(self.stock);
+        self.dirty = true;
+        self.sync_extras_visibility();
     }
 
     fn set_extras_status(&mut self, status: u16) {
@@ -1756,29 +1952,41 @@ impl RendererSession {
     /// Tells the extras worker whether to keep polling button states, and starts or
     /// stops the live faces' feeds.
     fn sync_extras_visibility(&mut self) {
+        if let Some(row) = self.rows.get(self.row) {
+            self.set_extras_status(row.extras.status());
+        }
         let visible = !self.display_off
             && self.overlay_state.is_none()
             && self.input.layer() == Layer::Extras;
         if visible != self.extras_visible {
             self.extras_visible = visible;
-            if let Some(extras) = &self.extras {
-                extras.set_visible(visible);
+            if let Some(row) = self.rows.get(self.row) {
+                row.extras.set_visible(visible);
             }
         }
-        let plate = self.stock.extra_bounds(0).map_or((0, 0), |bounds| {
-            (bounds.width as usize, bounds.height as usize)
-        });
-        let live = self.live_faces.sync(
-            visible,
-            self.extras.as_ref().map_or(&[], Extras::buttons),
-            self.levels.extras_on,
-            plate,
-        );
+        let (width, height) = self.stock.extra_size();
+        let plate = (width as usize, height as usize);
+        let mut live = 0;
+        // The hidden rows too: their meters go on sampling.
+        for (index, row) in self.rows.iter_mut().enumerate() {
+            let current = index == self.row;
+            if let Some(faces) = row.extras.faces_since(row.faces.custom_generation()) {
+                row.faces.set_custom(faces);
+                self.dirty |= current;
+            }
+            let on = row.extras.status();
+            let faces = row
+                .faces
+                .sync(visible && current, row.extras.buttons(), on, plate);
+            if current {
+                live = faces;
+            }
+        }
         if live != self.levels.extras_live {
             self.levels.extras_live = live;
             self.dirty = true;
         }
-        if let Some(bars) = self.live_faces.battery_bars()
+        if let Some(bars) = self.rows.iter().find_map(|row| row.faces.battery_bars())
             && bars != self.levels.battery_bars
         {
             self.levels.battery_bars = bars;
@@ -1800,7 +2008,7 @@ impl RendererSession {
             .stock
             .play_pause_bounds()
             .map_or(0, |bounds| bounds.width as usize);
-        let live = self.live_faces.sync_speakers(controls && playing, width);
+        let live = self.speakers.sync_speakers(controls && playing, width);
         if playing != self.levels.playing || live != self.levels.media_live {
             self.levels.playing = playing;
             self.levels.media_live = live;
@@ -1852,6 +2060,7 @@ impl RendererSession {
         self.now = now;
         // Esc held long enough opens the About page, with no new input.
         self.take_about_requests();
+        self.advance_menu();
         // Once the bar shows: a changed config file waits until then.
         if !self.display_off && self.overlay_state.is_none() && crate::config_watch::take_change() {
             self.config_changed();
@@ -1875,10 +2084,14 @@ impl RendererSession {
             }
         }
         self.poll_lights(now);
-        let animate = self.live_faces.animating()
+        let current = self.rows.get_mut(self.row).map(|row| &mut row.faces);
+        let (animating, fresh) = current.map_or((false, false), |faces| {
+            (faces.animating(), faces.take_fresh())
+        });
+        let animate = (animating || self.speakers.animating())
             && now.saturating_sub(self.live_faces_drawn) >= LIVE_FACE_INTERVAL;
         let live = self.levels.extras_live != 0 || self.levels.media_live;
-        if live && (animate || self.live_faces.take_fresh()) {
+        if live && (animate || fresh) {
             self.live_faces_drawn = now;
             self.dirty = true;
         }
@@ -1992,9 +2205,9 @@ impl RendererSession {
             capabilities,
         )
         .map_err(|_| BuiltinRendererError::Negotiation)?
-        .with_extras(self.extras.as_ref().map_or(&[], Extras::icons))
         .with_function_row_first(self.stock.function_row_first())
         .with_theme(self.stock.theme());
+        let stock = self.with_row(stock);
         self.stock = stock;
         self.input.set_stock(stock);
         self.levels.volume = self.reported_volume(state.volume);
@@ -2199,14 +2412,10 @@ impl InputInterpreter {
     }
 
     const fn layer(&self) -> Layer {
-        if self.fn_taps.extras_latched {
+        if self.fn_taps.row.is_some() {
             Layer::Extras
         } else {
-            Layer::from_fn(
-                self.fn_pressed,
-                self.fn_taps.double_tapped(),
-                self.stock.function_row_first(),
-            )
+            Layer::from_fn(self.fn_pressed, false, self.stock.function_row_first())
         }
     }
 
@@ -2245,6 +2454,12 @@ impl InputInterpreter {
         self.stock = stock;
     }
 
+    /// Another row's layout: a touch still down belongs to the old one, and ends here.
+    fn switch_stock(&mut self, stock: StockBar) {
+        self.cancel_touches();
+        self.stock = stock;
+    }
+
     #[cfg(test)]
     fn ingest(
         &mut self,
@@ -2273,6 +2488,9 @@ impl InputInterpreter {
             frame.fn_pressed,
             frame.contacts.iter().any(|contact| contact.tip),
         );
+        if frame.fn_pressed && !self.fn_pressed {
+            self.fn_taps.held_from = now;
+        }
         self.fn_pressed = frame.fn_pressed;
         let contacts = frame
             .contacts
@@ -2401,21 +2619,65 @@ impl InputInterpreter {
 }
 
 /// Recognises Fn taps, using the hardware's input timestamps: a double-tap shows the extras
-/// row.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+/// row, or from one row of extras, the next (after the last, the first). With a menu of rows,
+/// a double-tap always shows the first, and holding it shows the menu, which stays.
+/// One tap goes up from a subrow, and leaves any other row.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct FnTaps {
     pressed_at: Duration,
     touched: bool,
     tap_released_at: Option<Duration>,
     /// Quick untouched taps in a row, up to the last release.
     taps: u8,
-    /// Taps chained before the current press: 1 = double-tap (extras row).
+    /// Taps chained before the current press: 1 = double-tap.
     taps_before_press: u8,
-    /// The extras row stays after a double-tap until the next Fn press.
-    extras_latched: bool,
+    /// The row of extras that shows: it stays after a double-tap until the next Fn press.
+    row: Option<usize>,
+    /// The row that showed before the latest first tap.
+    left: Option<usize>,
+    /// How many rows there are, not counting subrows, which come after them.
+    rows: usize,
+    /// For each row and subrow, the row it's a subrow of.
+    parents: Vec<Option<usize>>,
+    /// The row that's a menu of the others, if there is one.
+    menu: Option<usize>,
+    /// When the current press began, in session time (see [`FnTaps::hold`]).
+    held_from: Duration,
 }
 
 impl FnTaps {
+    /// The row that `row` is a subrow of.
+    fn parent(&self, row: usize) -> Option<usize> {
+        self.parents.get(row).copied().flatten()
+    }
+
+    /// The row a double-tap shows: from none, the first; then the next one, around. With a
+    /// menu to choose from, always the first.
+    fn next(&self) -> usize {
+        match self.left.map(|left| self.parent(left).unwrap_or(left)) {
+            Some(left) if self.menu.is_none() && left + 1 < self.rows => left + 1,
+            _ => 0,
+        }
+    }
+
+    /// Called often, at session time `now`: shows the menu once the second press of a
+    /// double-tap has been held for [`FN_MENU_HOLD`] with no finger on the bar. It stays, as
+    /// any row does, until a name is tapped or Fn is pressed. True if the row changed.
+    fn hold(&mut self, now: Duration, pressed: bool, touching: bool) -> bool {
+        let held = pressed
+            && !self.touched
+            && !touching
+            && self.taps_before_press % 2 == 1
+            && now.saturating_sub(self.held_from) >= FN_MENU_HOLD;
+        // Once in a press, so a name tapped while Fn is still down keeps its row.
+        if self.menu.is_none() || !held {
+            return false;
+        }
+        self.taps_before_press = 0;
+        self.row = self.menu;
+        true
+    }
+
     /// `at`: the input's hardware timestamp.
     fn observe(&mut self, at: Duration, was_pressed: bool, pressed: bool, touching: bool) {
         match (was_pressed, pressed) {
@@ -2424,7 +2686,12 @@ impl FnTaps {
                     .tap_released_at
                     .is_some_and(|released| at.saturating_sub(released) <= FN_DOUBLE_TAP_GAP);
                 self.taps_before_press = if chained { self.taps } else { 0 };
-                self.extras_latched = self.taps_before_press == 1;
+                // Every second tap of a quick series completes a double-tap.
+                if self.taps_before_press % 2 == 1 {
+                    self.row = Some(self.next());
+                } else {
+                    self.left = self.row.take();
+                }
                 self.tap_released_at = None;
                 self.pressed_at = at;
                 self.touched = touching;
@@ -2437,15 +2704,15 @@ impl FnTaps {
                 } else {
                     0
                 };
+                // One tap in a subrow goes up to its row, and another leaves that.
+                if self.taps == 1 && self.row.is_none() {
+                    self.row = self.left.and_then(|left| self.parent(left));
+                }
                 self.tap_released_at = was_tap.then_some(at);
                 self.taps_before_press = 0;
             }
             (false, false) => {}
         }
-    }
-
-    const fn double_tapped(&self) -> bool {
-        self.taps_before_press == 1
     }
 }
 
@@ -2491,6 +2758,7 @@ const fn action_key(action: StockAction) -> Option<KeyCode> {
         | StockAction::MediaPlayPause
         | StockAction::MediaNext
         | StockAction::Extra(_)
+        | StockAction::Back
         | StockAction::SetLevel(..) => return None,
     })
 }
@@ -2557,6 +2825,43 @@ mod tests {
             x,
             y,
         }
+    }
+
+    #[test]
+    fn a_chosen_side_survives_a_desktop_change() {
+        let (config, problems) = Config::parse("[[extras]]\nicon = \"cpu\"\nside = \"left\"\n");
+        assert!(problems.is_empty(), "{problems:?}");
+        let mut session = RendererSession::new(
+            DisplayDimensions::new(2_170, 60).unwrap(),
+            RequestIds::new(),
+            StockCapabilities::default(),
+        )
+        .unwrap();
+        session.set_rows(
+            &[("main".to_owned(), Extras::start("main", config.extras))],
+            false,
+        );
+        let chosen = session.stock.extra_bounds(0).unwrap();
+        session
+            .apply_desktop_state(DesktopState::default())
+            .unwrap();
+        assert_eq!(session.stock.extra_bounds(0), Some(chosen));
+    }
+
+    #[test]
+    fn crashes_restart_three_times_in_half_an_hour() {
+        let mut crashes = String::new();
+        for now in [1000, 1010, 1020] {
+            crashes = crashes_with(&crashes, now).unwrap();
+        }
+        assert_eq!(crashes, "1000,1010,1020");
+        assert_eq!(crashes_with(&crashes, 1030), None);
+        // The first one no longer counts.
+        assert_eq!(
+            crashes_with(&crashes, 1000 + CRASH_WINDOW).as_deref(),
+            Some("1010,1020,2800")
+        );
+        assert_eq!(crashes_with("junk", 5).as_deref(), Some("5"));
     }
 
     #[test]
@@ -3258,6 +3563,248 @@ mod tests {
     }
 
     #[test]
+    fn each_double_tap_shows_the_next_row() {
+        let ms = Duration::from_millis;
+        let mut taps = FnTaps {
+            rows: 3,
+            ..FnTaps::default()
+        };
+        let mut at = 0;
+        let mut double_tap = |taps: &mut FnTaps| {
+            at += 1_000;
+            for (offset, down) in [(0, true), (80, false), (200, true), (280, false)] {
+                taps.observe(ms(at + offset), !down, down, false);
+            }
+            taps.row
+        };
+        let shown: Vec<_> = (0..4).map(|_| double_tap(&mut taps)).collect();
+        assert_eq!(shown, [Some(0), Some(1), Some(2), Some(0)]);
+        // A row a button opened: on from there.
+        taps.row = Some(1);
+        assert_eq!(double_tap(&mut taps), Some(2));
+        // With a menu to choose from: always the first row.
+        taps.menu = Some(1);
+        for row in [None, Some(0), Some(1), Some(2)] {
+            taps.row = row;
+            assert_eq!(double_tap(&mut taps), Some(0), "from {row:?}");
+        }
+        taps.menu = None;
+        taps.row = Some(1);
+        // A single press leaves, and the next double-tap starts at the first row.
+        taps.observe(ms(50_000), false, true, false);
+        taps.observe(ms(50_080), true, false, false);
+        assert_eq!(taps.row, None);
+        at = 60_000;
+        taps.observe(ms(at), false, true, false);
+        taps.observe(ms(at + 80), true, false, false);
+        taps.observe(ms(at + 200), false, true, false);
+        assert_eq!(taps.row, Some(0));
+    }
+
+    /// A session with a main row, a menu, and rows `a` and `b`.
+    fn menu_session() -> RendererSession {
+        let mut session = RendererSession::new(
+            DisplayDimensions::new(2_170, 60).expect("bar size"),
+            RequestIds { next: 2 },
+            StockCapabilities::default(),
+        )
+        .unwrap();
+        let go = |name: &str| {
+            format!(
+                "[[extras]]\nicon = \"custom\"\nside = \"left\"\nlabel = \"x\"\nopens = \"{name}\"\n"
+            )
+        };
+        let meter = "[[extras]]\nicon = \"cpu\"\n".to_owned();
+        let rows = [
+            ("main", meter.clone()),
+            ("menu", go("a") + &go("b")),
+            ("a", meter.clone()),
+            ("b", go("b/sub")),
+            ("b/sub", meter),
+        ]
+        .map(|(name, text)| {
+            let (config, problems) = Config::parse(&text);
+            assert!(problems.is_empty(), "{problems:?}");
+            (name.to_owned(), Extras::start(name, config.extras))
+        });
+        session.set_rows(&rows, false);
+        session.input.fn_taps.menu = Some(1);
+        session
+    }
+
+    /// Sends Fn and a touch (at x) at each time in ms, as the main loop does, then waits.
+    fn play(session: &mut RendererSession, events: &[(u64, bool, Option<u32>)]) {
+        for &(ms, down, touch) in events {
+            session.now = Duration::from_millis(ms);
+            session.advance_menu();
+            let contacts = touch.map(|x| contact(1, x, 30)).into_iter().collect();
+            let outcome = session
+                .observe_input(raw_input(ms * 1_000_000, down, contacts))
+                .expect("input");
+            for action in outcome.actions {
+                session
+                    .dispatch(action, &inert_connection(), None)
+                    .expect("dispatch");
+            }
+            session.advance_menu();
+        }
+    }
+
+    #[test]
+    fn holding_a_double_tap_shows_the_menu_and_it_stays() {
+        let mut session = menu_session();
+        let row = |session: &RendererSession| session.input.fn_taps.row;
+        // Quick: just the first row.
+        let tap = [(0, true, None), (80, false, None), (200, true, None)];
+        play(&mut session, &tap);
+        play(&mut session, &[(400, false, None), (2_000, false, None)]);
+        assert_eq!(row(&session), Some(0));
+        // Held: the first row until it counts as a hold, then the menu.
+        let from = |start: u64| tap.map(|(ms, down, touch)| (start + ms, down, touch));
+        play(&mut session, &from(5_000));
+        play(&mut session, &[(5_500, true, None)]);
+        assert_eq!(row(&session), Some(0));
+        play(&mut session, &[(5_560, true, None)]);
+        assert_eq!(row(&session), Some(1));
+        assert_eq!(session.row, 1, "its buttons show");
+        let b = session.stock.extra_bounds(1).expect("second name");
+        let b = b.x + b.width / 2;
+        // A name tapped while holding: that row, and it stays.
+        play(&mut session, &[(6_000, true, Some(b)), (6_080, true, None)]);
+        assert_eq!(row(&session), Some(3));
+        play(&mut session, &[(6_500, false, None), (9_000, false, None)]);
+        assert_eq!(row(&session), Some(3));
+        // Let go without a tap: the menu stays, and a name can be tapped later.
+        play(&mut session, &from(10_000));
+        play(&mut session, &[(11_000, true, None), (12_000, false, None)]);
+        play(&mut session, &[(19_000, false, None)]);
+        assert_eq!((row(&session), session.row), (Some(1), 1));
+        play(&mut session, &[(19_100, false, Some(b))]);
+        play(&mut session, &[(19_180, false, None)]);
+        assert_eq!((row(&session), session.row), (Some(3), 3));
+        // Fn let go just before the finger lifts off a name: the tap counts.
+        play(&mut session, &from(20_000));
+        play(
+            &mut session,
+            &[(21_000, true, None), (21_100, true, Some(b))],
+        );
+        play(
+            &mut session,
+            &[(21_150, false, Some(b)), (21_200, false, None)],
+        );
+        assert_eq!(row(&session), Some(3));
+        // One press leaves a row, and the menu too.
+        play(&mut session, &[(30_000, true, None), (30_080, false, None)]);
+        assert_eq!(row(&session), None);
+        play(&mut session, &from(40_000));
+        play(&mut session, &[(41_000, true, None), (41_500, false, None)]);
+        assert_eq!(row(&session), Some(1));
+        play(&mut session, &[(45_000, true, None), (45_080, false, None)]);
+        assert_eq!(row(&session), None);
+        assert_eq!(session.input.layer(), Layer::Controls);
+        // A finger on the bar, or no double-tap: no menu.
+        play(&mut session, &from(50_000));
+        play(
+            &mut session,
+            &[(50_300, true, Some(b)), (51_000, true, None)],
+        );
+        play(&mut session, &[(51_100, true, None), (52_000, false, None)]);
+        assert_ne!(row(&session), Some(1));
+        play(&mut session, &[(60_000, true, None), (61_000, true, None)]);
+        assert_eq!(row(&session), None);
+    }
+
+    #[test]
+    fn a_press_of_fn_goes_up_from_a_subrow_and_then_leaves() {
+        let mut session = menu_session();
+        let row = |session: &RendererSession| session.input.fn_taps.row;
+        session.input.fn_taps.row = Some(3);
+        session.sync_row();
+        let first = session.stock.extra_bounds(0).expect("a button").x + 40;
+        let open = |session: &mut RendererSession, at: u64| {
+            play(session, &[(at, false, Some(first)), (at + 80, false, None)]);
+            assert_eq!((row(session), session.row), (Some(4), 4), "opened");
+        };
+        open(&mut session, 1_000);
+        play(&mut session, &[(5_000, true, None), (5_080, false, None)]);
+        assert_eq!((row(&session), session.row), (Some(3), 3), "up");
+        play(&mut session, &[(9_000, true, None), (9_080, false, None)]);
+        assert_eq!(row(&session), None, "left");
+        // The arrow goes up too, and only a subrow has one.
+        session.input.fn_taps.row = Some(3);
+        session.sync_row();
+        assert_eq!(session.stock.back_bounds(), None);
+        open(&mut session, 10_000);
+        let back = session.stock.back_bounds().expect("an arrow");
+        let back = back.x + back.width / 2;
+        play(&mut session, &[(10_500, false, Some(back))]);
+        play(&mut session, &[(10_580, false, None)]);
+        assert_eq!((row(&session), session.row), (Some(3), 3), "up");
+        assert_eq!(session.stock.back_bounds(), None);
+        // Held for F1-F12: leaves, as from any row.
+        session.input.fn_taps.row = Some(4);
+        session.sync_row();
+        play(&mut session, &[(12_000, true, None)]);
+        assert_eq!(session.input.layer(), Layer::Function);
+        play(&mut session, &[(14_000, false, None)]);
+        assert_eq!(row(&session), None);
+        // Double-tap: the first row. Held: the menu.
+        let tap = |start: u64| {
+            [(0, true, None), (80, false, None), (200, true, None)]
+                .map(|(ms, down, touch)| (start + ms, down, touch))
+        };
+        session.input.fn_taps.row = Some(4);
+        play(&mut session, &tap(20_000));
+        play(&mut session, &[(20_280, false, None)]);
+        assert_eq!(row(&session), Some(0));
+        session.input.fn_taps.row = Some(4);
+        play(&mut session, &tap(30_000));
+        play(&mut session, &[(31_000, true, None)]);
+        assert_eq!(row(&session), Some(1), "the menu");
+        play(&mut session, &[(32_000, false, None)]);
+        assert_eq!(row(&session), Some(1), "it stays");
+        // Without a menu, the next row is the one after its parent; subrows never come up.
+        session.input.fn_taps.menu = None;
+        for (start, left, next) in [(40_000, 4, 0), (50_000, 3, 0), (60_000, 2, 3)] {
+            session.input.fn_taps.row = Some(left);
+            play(&mut session, &tap(start));
+            play(&mut session, &[(start + 280, false, None)]);
+            assert_eq!(row(&session), Some(next), "after {left}");
+        }
+    }
+
+    #[test]
+    fn a_button_opens_another_row_with_its_own_layout() {
+        let (main, problems) =
+            Config::parse("[[extras]]\nicon = \"custom\"\nlabel = \"Go\"\nopens = \"b\"\n");
+        assert!(problems.is_empty(), "{problems:?}");
+        let (other, _) = Config::parse(
+            "[[extras]]\nicon = \"cpu\"\n[[extras]]\nicon = \"mem\"\nside = \"left\"\n",
+        );
+        let mut session = RendererSession::new(
+            dimensions(),
+            RequestIds { next: 2 },
+            StockCapabilities::default(),
+        )
+        .unwrap();
+        let rows = [("main", main), ("b", other)]
+            .map(|(name, config)| (name.to_owned(), Extras::start(name, config.extras)));
+        session.set_rows(&rows, false);
+        session.input.fn_taps.row = Some(0);
+        assert!(session.stock.extra_bounds(1).is_none());
+        session
+            .dispatch(StockAction::Extra(0), &inert_connection(), None)
+            .unwrap();
+        assert_eq!(session.row, 1);
+        assert_eq!(session.input.layer(), Layer::Extras);
+        let left = session.stock.extra_bounds(1).unwrap();
+        assert!(left.x < session.stock.extra_bounds(0).unwrap().x);
+        assert_eq!(session.input.stock, session.stock);
+        // The new row's meters are live at once, so its first frame isn't an empty one.
+        assert_eq!(session.levels.extras_live, 0b11);
+    }
+
+    #[test]
     fn holding_esc_on_any_row_opens_the_about_page_instead_of_esc() {
         const MS: u64 = 1_000_000;
         let at = Duration::from_millis;
@@ -3433,8 +3980,66 @@ mod tests {
     }
 
     #[test]
+    fn the_finger_that_opened_the_about_page_presses_nothing_on_it() {
+        let mut session = about_session();
+        session.about = None;
+        let mut sequence = 0;
+        // Sends each touch (true: a finger where Esc and Done are) at its time in ms.
+        let mut send = |session: &mut RendererSession, touches: &[(u64, bool)]| {
+            for &(at, down) in touches {
+                sequence += 1;
+                session.now = Duration::from_millis(at);
+                let contacts = if down {
+                    vec![contact(1, 80, 30)]
+                } else {
+                    Vec::new()
+                };
+                session
+                    .observe_input(raw_input(sequence, false, contacts))
+                    .expect("input");
+            }
+        };
+        // Held 3 s, and on for a while; lifted, with a bounce.
+        send(&mut session, &[(0, true), (1_500, true), (3_000, true)]);
+        assert!(session.about.is_some(), "opened");
+        send(
+            &mut session,
+            &[(3_020, true), (3_040, true), (3_300, false)],
+        );
+        assert!(session.about.is_some(), "lifted");
+        send(&mut session, &[(3_350, true), (3_380, false)]);
+        assert!(session.about.is_some(), "bounced");
+        // A press that starts in the pause doesn't count when it ends after it either.
+        send(
+            &mut session,
+            &[(4_400, true), (4_900, true), (5_000, false)],
+        );
+        assert!(session.about.is_some(), "too early");
+        // Then Done works.
+        send(&mut session, &[(6_000, true), (6_100, false)]);
+        assert!(session.about.is_none(), "done");
+        // Held well past the pause: lifting still presses nothing.
+        send(
+            &mut session,
+            &[(10_000, true), (13_000, true), (13_020, true)],
+        );
+        assert!(session.about.is_some());
+        send(
+            &mut session,
+            &[
+                (16_000, true),
+                (16_020, false),
+                (16_060, true),
+                (16_090, false),
+            ],
+        );
+        assert!(session.about.is_some(), "a long hold");
+    }
+
+    #[test]
     fn about_page_takes_the_touches_and_a_new_fn_press_closes_it() {
         let mut session = about_session();
+        session.now = ABOUT_PAUSE;
         session.render().expect("About frame");
         let done = about_button_x(&session, AboutButton::Done);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

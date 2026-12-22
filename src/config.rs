@@ -17,7 +17,7 @@ use std::env;
 use std::fmt;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::stock_slice::{ExtraIcon, MAX_EXTRAS};
 use crate::theme::Theme;
@@ -34,10 +34,101 @@ pub struct Config {
     pub startup_animation: bool,
     /// Buttons of the extras row (double-tap Fn), left to right.
     pub extras: Vec<ExtraConfig>,
+    /// The rows after it, one from each file in `rows/`.
+    pub rows: Vec<RowConfig>,
     /// Colours: `theme = "mono"`, then any `[colors]` overrides.
     pub theme: Theme,
     /// The temperature meter in °F (`temperature_unit = "f"`); °C by default.
     pub fahrenheit: bool,
+    /// Settings that only a file in `rows/` has.
+    pub row: RowSettings,
+}
+
+/// What a file in `rows/` says about its row, above its buttons.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RowSettings {
+    /// What a menu calls the row; by default its file's name.
+    pub title: Option<String>,
+    /// The row is a menu: a button for each other file, which fnstrip fills in.
+    pub menu: bool,
+}
+
+/// Another row of buttons: a file in `~/.config/fnstrip/rows/`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RowConfig {
+    pub file: PathBuf,
+    /// The file's name without `.toml`, or a number in front that only sets its place
+    /// ("radio" for `2-radio.toml`), so moving a row doesn't break what opens it. A subrow
+    /// has its parent's in front: "agents/claude" for `agents/1-claude.toml`.
+    pub name: String,
+    pub settings: RowSettings,
+    pub extras: Vec<ExtraConfig>,
+}
+
+impl RowConfig {
+    /// The row this one is a subrow of.
+    #[must_use]
+    pub fn parent(&self) -> Option<&str> {
+        self.name.rsplit_once('/').map(|(parent, _)| parent)
+    }
+
+    /// What a menu calls the row: its `title`, or its name as words ("Home lights" for
+    /// `home-lights`).
+    #[must_use]
+    pub fn title(&self) -> String {
+        if let Some(title) = &self.settings.title {
+            return title.clone();
+        }
+        let name = self.name.rsplit('/').next().unwrap_or_default();
+        let words = name.replace(['-', '_'], " ");
+        let mut letters = words.chars();
+        letters
+            .next()
+            .map(|first| first.to_uppercase().chain(letters).collect())
+            .unwrap_or_default()
+    }
+
+    /// The menu's button for this row.
+    fn menu_button(&self) -> ExtraConfig {
+        ExtraConfig {
+            icon: ExtraIcon::Custom,
+            command: String::new(),
+            opens: Some(self.name.clone()),
+            status: None,
+            interface: None,
+            right: false,
+            at_login: None,
+            custom: Some(CustomConfig {
+                source: CustomSource::None,
+                label: Some(self.title()),
+                image: None,
+                rows: Vec::new(),
+                warn: None,
+                alert: None,
+                stale: None,
+                every: None,
+            }),
+        }
+    }
+}
+
+/// What `opens` calls the row in `config.toml` itself.
+pub const MAIN_ROW: &str = "main";
+
+/// Most rows read from one folder, besides the menu: as many as it has room for.
+pub const MAX_ROWS: usize = MAX_EXTRAS;
+
+/// A mistake in one of the config's files.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FileProblem {
+    pub path: PathBuf,
+    pub message: String,
+}
+
+impl fmt::Display for FileProblem {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}: {}", self.path.display(), self.message)
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -45,12 +136,74 @@ pub struct ExtraConfig {
     pub icon: ExtraIcon,
     /// Run with `sh -c` on tap. Empty (meters may leave it out): tapping does nothing.
     pub command: String,
+    /// The row a tap shows, instead of running a command.
+    pub opens: Option<String>,
     /// Run with `sh -c` to light the button: exit status 0 means on. None: never lit.
     pub status: Option<String>,
     /// Network interface a `net` or `vpn` button graphs (`vpn`: default `wg0`; `net`:
     /// default every interface of a device that is up).
     pub interface: Option<String>,
+    /// Which end of the row it sits at (`side = "left"`/`"right"`): by default toggles at
+    /// the left, after Esc, and meters and custom buttons at the right end.
+    pub right: bool,
+    /// Run with `sh -c` once after each login (such as unmuting the mic), not each time
+    /// fnstrip starts.
+    pub at_login: Option<String>,
+    /// A custom button's face (`icon = "custom"`).
+    pub custom: Option<CustomConfig>,
 }
+
+/// What a custom button shows: values from its source, in its layout. Templates take
+/// `{name}` for a value of the source (`{a.b}` inside JSON), and `{name|filter}`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CustomConfig {
+    pub source: CustomSource,
+    /// The left column (or the whole plate, with no rows): one line, or two split by `\n`.
+    pub label: Option<String>,
+    /// A picture: a PNG file, or an emoji (see `picture`). A template too.
+    pub image: Option<String>,
+    /// Up to two rows; each a bar (a value from 0 to 100) with text, or text alone.
+    pub rows: Vec<CustomRow>,
+    /// A bar at or above this percentage is amber, and at or above `alert` red.
+    pub warn: Option<u8>,
+    pub alert: Option<u8>,
+    /// A file source older than this many seconds is shown greyed out (old numbers).
+    pub stale: Option<u64>,
+    /// Seconds between runs of a command source; None: every look (each second).
+    pub every: Option<u64>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CustomSource {
+    /// Nothing to read: the button's text is fixed.
+    None,
+    /// A file, read while the row shows (`~` and `$VARIABLES` expanded).
+    File(String),
+    /// A command's output, run with `sh -c` while the row shows (each second).
+    Command(String),
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct CustomRow {
+    pub bar: Option<String>,
+    pub text: Option<String>,
+}
+
+/// Keys of a custom button.
+const CUSTOM_KEYS: [&str; 12] = [
+    "source",
+    "source_command",
+    "label",
+    "image",
+    "bar1",
+    "text1",
+    "bar2",
+    "text2",
+    "warn",
+    "alert",
+    "stale",
+    "every",
+];
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConfigError {
@@ -72,8 +225,10 @@ impl Default for Config {
             function_row_first: false,
             startup_animation: true,
             extras: Vec::new(),
+            rows: Vec::new(),
             theme: Theme::DEFAULT,
             fahrenheit: false,
+            row: RowSettings::default(),
         }
     }
 }
@@ -83,35 +238,253 @@ impl Config {
     /// if there is none or it can't be read.
     #[must_use]
     pub fn load() -> Self {
-        let Some(path) = config_path() else {
-            return Self::default_config();
+        let (config, problems) = Self::read();
+        for problem in problems {
+            eprintln!("fnstrip: {problem}; skipped");
+        }
+        config
+    }
+
+    /// The user's config as the renderer uses it, with its rows, and every problem in its
+    /// files. Without a `config.toml`, or if it can't be read, the built-in default.
+    #[must_use]
+    pub fn read() -> (Self, Vec<FileProblem>) {
+        config_path().map_or_else(
+            || (Self::default_config(), Vec::new()),
+            |path| Self::read_from(&path),
+        )
+    }
+
+    fn read_from(path: &Path) -> (Self, Vec<FileProblem>) {
+        let mut problems = Vec::new();
+        let mut problem = |path: &Path, message: String| {
+            problems.push(FileProblem {
+                path: path.to_owned(),
+                message,
+            });
         };
-        match fs::read_to_string(&path) {
+        let mut config = match fs::read_to_string(path) {
             Ok(text) => {
-                let (config, problems) = Self::parse(&text);
-                for problem in problems {
-                    eprintln!("fnstrip: {}: {problem}; skipped", path.display());
+                let (config, mistakes) = Self::parse(&text);
+                for mistake in mistakes {
+                    problem(path, mistake.to_string());
                 }
                 config
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Self::default_config(),
             Err(error) => {
-                eprintln!(
-                    "fnstrip: {}: {error}; using the built-in default",
-                    path.display()
-                );
+                if error.kind() != io::ErrorKind::NotFound {
+                    problem(path, format!("{error}; using the built-in default"));
+                }
                 Self::default_config()
             }
+        };
+        if config.row != RowSettings::default() {
+            problem(
+                path,
+                "`title` and `menu` are for files in rows/, not config.toml".to_owned(),
+            );
+            config.row = RowSettings::default();
         }
+        let directory = rows_directory(path);
+        config.read_rows(&directory, None, &mut problems);
+        let parents: Vec<String> = std::iter::once(MAIN_ROW)
+            .chain(config.rows.iter().map(|row| row.name.as_str()))
+            .map(str::to_owned)
+            .collect();
+        for parent in &parents {
+            config.read_rows(&directory.join(parent), Some(parent), &mut problems);
+        }
+        for folder in subfolders(&directory) {
+            let name = folder.file_name().unwrap_or_default().to_string_lossy();
+            if !parents.iter().any(|parent| *parent == name) && !row_files(&folder).is_empty() {
+                let row = row_name(&folder);
+                problems.push(FileProblem {
+                    message: format!(
+                        "its rows aren't used: a folder goes with the row of the same name, \
+                         without a number (`{row}/` with `{row}.toml`)"
+                    ),
+                    path: folder,
+                });
+            }
+        }
+        config.fill_menu();
+        problems.extend(config.unknown_rows(path));
+        (config, problems)
+    }
+
+    /// Adds the rows in `directory`: those of `rows/`, or the subrows of the row `parent`.
+    fn read_rows(
+        &mut self,
+        directory: &Path,
+        parent: Option<&str>,
+        problems: &mut Vec<FileProblem>,
+    ) {
+        let mut problem = |path: &Path, message: String| {
+            problems.push(FileProblem {
+                path: path.to_owned(),
+                message,
+            });
+        };
+        for file in row_files(directory) {
+            let name = match parent {
+                Some(parent) => format!("{parent}/{}", row_name(&file)),
+                None => row_name(&file),
+            };
+            if let Some(reason) = self.refuses_row(&name) {
+                problem(&file, format!("{reason}; left out"));
+                continue;
+            }
+            let text = match fs::read_to_string(&file) {
+                Ok(text) => text,
+                Err(error) => {
+                    problem(&file, format!("{error}; left out"));
+                    continue;
+                }
+            };
+            let (row, mistakes) = Self::parse(&text);
+            for mistake in mistakes {
+                problem(&file, mistake.to_string());
+            }
+            if (Self {
+                extras: Vec::new(),
+                row: RowSettings::default(),
+                ..row.clone()
+            }) != Self::default()
+            {
+                problem(
+                    &file,
+                    "a row holds only [[extras]] buttons: settings and colours go in config.toml"
+                        .to_owned(),
+                );
+            }
+            let mut extras = row.extras;
+            if row.row.menu {
+                if parent.is_some() {
+                    problem(
+                        &file,
+                        "the menu is for the rows in rows/ itself; left out".to_owned(),
+                    );
+                    continue;
+                }
+                if let Some(menu) = self.rows.iter().find(|row| row.settings.menu) {
+                    problem(
+                        &file,
+                        format!("{} is the menu already; left out", menu.file.display()),
+                    );
+                    continue;
+                }
+                if !extras.is_empty() {
+                    problem(
+                        &file,
+                        "fnstrip fills in a menu's buttons; its own are left out".to_owned(),
+                    );
+                    extras.clear();
+                }
+            } else if extras.is_empty() {
+                problem(&file, "no buttons in it; the row is left out".to_owned());
+                continue;
+            } else if self.siblings(parent).count() == MAX_ROWS {
+                problem(
+                    &file,
+                    format!(
+                        "at most {MAX_ROWS} rows in a folder; left out (group some as subrows, \
+                         in a folder with their row's name)"
+                    ),
+                );
+                continue;
+            }
+            self.rows.push(RowConfig {
+                file,
+                name,
+                settings: row.row,
+                extras,
+            });
+        }
+    }
+
+    /// The rows in `rows/` itself, or the subrows of `parent`, but for the menu.
+    fn siblings<'a>(&'a self, parent: Option<&'a str>) -> impl Iterator<Item = &'a RowConfig> {
+        self.rows
+            .iter()
+            .filter(move |row| !row.settings.menu && row.parent() == parent)
+    }
+
+    /// Why a further row called `name` can't be added, if it can't.
+    fn refuses_row(&self, name: &str) -> Option<String> {
+        if name == MAIN_ROW {
+            return Some(format!(
+                "a row can't be called `{MAIN_ROW}` (that's config.toml's)"
+            ));
+        }
+        let first = self.rows.iter().find(|row| row.name == name)?;
+        Some(format!(
+            "there's already a row called `{name}` ({})",
+            first.file.display()
+        ))
+    }
+
+    /// The buttons that open a row there isn't, for the config at `path`.
+    fn unknown_rows(&self, path: &Path) -> Vec<FileProblem> {
+        let known: Vec<&str> = self.all_rows().map(|(name, _)| name).collect();
+        let files = std::iter::once(path).chain(self.rows.iter().map(|row| row.file.as_path()));
+        files
+            .zip(self.all_rows())
+            .flat_map(|(file, (_, extras))| {
+                let targets = extras.iter().filter_map(|extra| extra.opens.as_deref());
+                targets.map(move |target| (file, target))
+            })
+            .filter(|(_, target)| !known.contains(target))
+            .map(|(file, target)| FileProblem {
+                path: file.to_owned(),
+                message: format!(
+                    "opens = \"{target}\": no such row (there are: {}), so that button does \
+                     nothing",
+                    known.join(", ")
+                ),
+            })
+            .collect()
+    }
+
+    /// Every row of buttons in the order Fn shows them, by name: `main`, then those of
+    /// `rows/`, and then the subrows, which only buttons open.
+    pub fn all_rows(&self) -> impl Iterator<Item = (&str, &[ExtraConfig])> {
+        std::iter::once((MAIN_ROW, self.extras.as_slice())).chain(
+            self.rows
+                .iter()
+                .map(|row| (row.name.as_str(), row.extras.as_slice())),
+        )
+    }
+
+    /// Gives the menu, if there is one, a button for each other file's row. With no other
+    /// row there's nothing to choose from, so it goes.
+    fn fill_menu(&mut self) {
+        let buttons: Vec<ExtraConfig> = self.siblings(None).map(RowConfig::menu_button).collect();
+        if buttons.is_empty() {
+            self.rows.retain(|row| !row.settings.menu);
+        }
+        if let Some(menu) = self.rows.iter_mut().find(|row| row.settings.menu) {
+            menu.extras = buttons;
+        }
+    }
+
+    /// Where the menu is among [`Config::all_rows`], if there is one.
+    #[must_use]
+    pub fn menu_index(&self) -> Option<usize> {
+        let menu = self.rows.iter().position(|row| row.settings.menu)?;
+        Some(menu + 1)
+    }
+
+    /// Where the row called `name` is among [`Config::all_rows`].
+    #[must_use]
+    pub fn row_index(&self, name: &str) -> Option<usize> {
+        self.all_rows().position(|(known, _)| known == name)
     }
 
     /// The user's config as `load` reads it, without logging its mistakes (the About page
     /// reads it while the renderer runs).
     #[must_use]
     pub fn load_quietly() -> Self {
-        config_path()
-            .and_then(|path| fs::read_to_string(path).ok())
-            .map_or_else(Self::default_config, |text| Self::parse(&text).0)
+        Self::read().0
     }
 
     /// # Panics
@@ -227,6 +600,8 @@ impl Config {
                 };
             }
             "startup_animation" => self.startup_animation = value.on_off(key)?,
+            "title" => self.row.title = Some(value.text(key)?),
+            "menu" => self.row.menu = value.on_off(key)?,
             // Until 0.3: Fn gestures for the test screen and themes, which are on the
             // About page now. Still read, so older configs keep working; it does nothing.
             "debug_gestures" => {
@@ -254,7 +629,7 @@ impl Config {
         Ok(())
     }
 
-    fn push_extra(&mut self, line: usize, extra: PartialExtra) -> Result<(), ConfigError> {
+    fn push_extra(&mut self, line: usize, mut extra: PartialExtra) -> Result<(), ConfigError> {
         let error = |message: String| ConfigError { line, message };
         if self.extras.len() == MAX_EXTRAS {
             return Err(error(format!(
@@ -263,6 +638,7 @@ impl Config {
         }
         let icon_name = extra
             .icon
+            .take()
             .ok_or_else(|| error("this [[extras]] has no icon; left out".to_owned()))?;
         let icon = ExtraIcon::from_name(&icon_name).ok_or_else(|| {
             error(format!(
@@ -270,9 +646,37 @@ impl Config {
                 ExtraIcon::NAMES.join(", ")
             ))
         })?;
+        let custom = if icon == ExtraIcon::Custom {
+            Some(custom_config(&mut extra).map_err(error)?)
+        } else if let Some((key, _)) = extra.custom.first() {
+            return Err(error(format!(
+                "`{key}` is for custom buttons (icon = \"custom\"), not `{icon_name}`; \
+                 this button is left out"
+            )));
+        } else {
+            None
+        };
+        let right = match extra.side.as_deref() {
+            None => icon.is_meter() || icon == ExtraIcon::Custom,
+            Some("left") => false,
+            Some("right") => true,
+            Some(other) => {
+                return Err(error(format!(
+                    "side must be \"left\" or \"right\", not `{other}`; this button is left out"
+                )));
+            }
+        };
         let command = match extra.command {
+            Some(_) if extra.opens.is_some() => {
+                return Err(error(
+                    "a button takes `command` or `opens`, not both; this one is left out"
+                        .to_owned(),
+                ));
+            }
             Some(command) => command,
-            None if icon.is_meter() => String::new(),
+            None if icon.is_meter() || icon == ExtraIcon::Custom || extra.opens.is_some() => {
+                String::new()
+            }
             None => {
                 return Err(error(format!(
                     "the `{icon_name}` button has no command; left out"
@@ -282,11 +686,156 @@ impl Config {
         self.extras.push(ExtraConfig {
             icon,
             command,
+            opens: extra.opens,
             status: extra.status,
             interface: extra.interface,
+            right,
+            at_login: extra.at_login,
+            custom,
         });
         Ok(())
     }
+}
+
+/// Bit `i` set: button `i` sits at the right end of the row.
+#[must_use]
+pub fn sides(buttons: &[ExtraConfig]) -> u16 {
+    (0..)
+        .zip(buttons)
+        .filter(|(_, button)| button.right)
+        .fold(0, |bits, (index, _)| bits | (1 << index))
+}
+
+/// A custom button's settings, checked.
+fn custom_config(extra: &mut PartialExtra) -> Result<CustomConfig, String> {
+    let mut take = |key: &str| {
+        extra
+            .custom
+            .iter()
+            .position(|(name, _)| name == key)
+            .map(|position| extra.custom.remove(position).1)
+    };
+    let source = match (take("source"), take("source_command")) {
+        (Some(path), None) => CustomSource::File(path),
+        (None, Some(command)) => CustomSource::Command(command),
+        (Some(_), Some(_)) => {
+            return Err(
+                "a custom button takes `source` (a file) or `source_command`, not both; \
+                 left out"
+                    .to_owned(),
+            );
+        }
+        (None, None) => CustomSource::None,
+    };
+    let label = take("label");
+    let image = take("image");
+    let mut rows = Vec::new();
+    for (bar, text) in [("bar1", "text1"), ("bar2", "text2")] {
+        let row = CustomRow {
+            bar: take(bar),
+            text: take(text),
+        };
+        if row.bar.is_some() || row.text.is_some() {
+            rows.push(row);
+        }
+    }
+    if label.is_none() && image.is_none() && rows.is_empty() {
+        return Err(
+            "the custom button shows nothing: give it a `label`, `image`, `bar1` or `text1`; left out"
+                .to_owned(),
+        );
+    }
+    let templates = label
+        .iter()
+        .chain(&image)
+        .chain(rows.iter().flat_map(|row| row.bar.iter().chain(&row.text)));
+    if source == CustomSource::None && templates.clone().any(|text| text.contains('{')) {
+        return Err(
+            "the custom button has no `source` (a file) or `source_command` for its \
+             {values}; left out"
+                .to_owned(),
+        );
+    }
+    if let Some(filter) = templates.flat_map(|text| unknown_filters(text)).next() {
+        return Err(format!(
+            "unknown filter `|{filter}` (known: {}); this button is left out",
+            FILTERS.join(", ")
+        ));
+    }
+    let percent = |key: &str, value: Option<String>| -> Result<Option<u8>, String> {
+        value
+            .map(|value| {
+                value
+                    .trim()
+                    .trim_end_matches('%')
+                    .parse::<u8>()
+                    .ok()
+                    .filter(|percent| *percent <= 100)
+                    .ok_or_else(|| {
+                        format!(
+                            "`{key}` must be a percentage from 0 to 100, not `{value}`; left out"
+                        )
+                    })
+            })
+            .transpose()
+    };
+    let warn = percent("warn", take("warn"))?;
+    let alert = percent("alert", take("alert"))?;
+    let duration = |key: &str, value: Option<String>| -> Result<Option<u64>, String> {
+        value
+            .map(|value| {
+                parse_duration(&value).ok_or_else(|| {
+                    format!(
+                        "`{key}` must be a time like \"90s\", \"15m\" or \"2h\", not `{value}`; \
+                         left out"
+                    )
+                })
+            })
+            .transpose()
+    };
+    let stale = duration("stale", take("stale"))?;
+    let every = duration("every", take("every"))?;
+    Ok(CustomConfig {
+        source,
+        label,
+        image,
+        rows,
+        warn,
+        alert,
+        stale,
+        every,
+    })
+}
+
+/// What a template's `{name|filter}` can be (see `custom`).
+const FILTERS: [&str; 4] = ["round", "left", "percent", "invert"];
+
+/// The filters in `template` that aren't one of [`FILTERS`].
+fn unknown_filters(template: &str) -> Vec<&str> {
+    template
+        .split('{')
+        .skip(1)
+        .filter_map(|part| part.split_once('}')?.0.split_once('|'))
+        .flat_map(|(_, filters)| filters.split('|').map(str::trim))
+        .filter(|filter| !filter.is_empty() && !FILTERS.contains(filter))
+        .collect()
+}
+
+/// "90", "90s", "15m", "2h" or "1d", in seconds.
+fn parse_duration(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let (number, unit) = match text.char_indices().find(|(_, char)| !char.is_ascii_digit()) {
+        Some((at, _)) => text.split_at(at),
+        None => (text, "s"),
+    };
+    let scale = match unit.trim() {
+        "s" => 1,
+        "m" => 60,
+        "h" => 3600,
+        "d" => 86_400,
+        _ => return None,
+    };
+    number.parse::<u64>().ok()?.checked_mul(scale)
 }
 
 /// Where in the file a `key = value` line belongs.
@@ -299,18 +848,28 @@ enum Section {
     Unknown,
 }
 
-/// A value: a quoted string, or `true`/`false` for the on/off settings.
+/// A value: a quoted string, `true`/`false` for the on/off settings, or a whole number for
+/// a custom button's thresholds.
 #[derive(Debug)]
 enum Value {
     Text(String),
     Bool(bool),
+    Number(String),
 }
 
 impl Value {
     fn text(self, key: &str) -> Result<String, String> {
         match self {
             Self::Text(text) => Ok(text),
-            Self::Bool(_) => Err(format!("`{key}` takes a quoted string")),
+            Self::Bool(_) | Self::Number(_) => Err(format!("`{key}` takes a quoted string")),
+        }
+    }
+
+    /// Text, or a bare number as text (`warn = 75`).
+    fn text_or_number(self, key: &str) -> Result<String, String> {
+        match self {
+            Self::Number(number) => Ok(number),
+            other => other.text(key),
         }
     }
 
@@ -320,7 +879,7 @@ impl Value {
             Self::Bool(on) => Ok(on),
             Self::Text(text) if text == "on" => Ok(true),
             Self::Text(text) if text == "off" => Ok(false),
-            Self::Text(_) => Err(format!("{key} must be \"on\" or \"off\"")),
+            Self::Text(_) | Self::Number(_) => Err(format!("{key} must be \"on\" or \"off\"")),
         }
     }
 }
@@ -329,6 +888,9 @@ fn parse_value(value: &str) -> Result<Value, String> {
     match value {
         "true" => Ok(Value::Bool(true)),
         "false" => Ok(Value::Bool(false)),
+        _ if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) => {
+            Ok(Value::Number(value.to_owned()))
+        }
         _ => parse_string(value).map(Value::Text),
     }
 }
@@ -337,8 +899,13 @@ fn parse_value(value: &str) -> Result<Value, String> {
 struct PartialExtra {
     icon: Option<String>,
     command: Option<String>,
+    opens: Option<String>,
     status: Option<String>,
     interface: Option<String>,
+    side: Option<String>,
+    at_login: Option<String>,
+    /// A custom button's keys, checked once the icon is known.
+    custom: Vec<(String, String)>,
 }
 
 impl PartialExtra {
@@ -346,17 +913,34 @@ impl PartialExtra {
         let slot = match key {
             "icon" => &mut self.icon,
             "command" => &mut self.command,
+            "opens" => &mut self.opens,
             "status" => &mut self.status,
             "interface" => &mut self.interface,
+            "side" => &mut self.side,
+            "at_login" => &mut self.at_login,
+            key if CUSTOM_KEYS.contains(&key) => {
+                if self.custom.iter().any(|(name, _)| name == key) {
+                    return Err(format!("`{key}` given twice; the first one is used"));
+                }
+                let text = if matches!(key, "warn" | "alert" | "stale" | "every") {
+                    value.text_or_number(key)?
+                } else {
+                    value.text(key)?
+                };
+                self.custom.push((key.to_owned(), text));
+                return Ok(());
+            }
             "default_row" | "startup_animation" | "debug_gestures" | "temperature_unit"
-            | "theme" => {
+            | "title" | "menu" | "theme" => {
                 return Err(format!(
                     "`{key}` belongs above the first [[extras]], not inside one"
                 ));
             }
             _ => {
                 return Err(format!(
-                    "unknown key `{key}` in [[extras]] (known: icon, command, status, interface)"
+                    "unknown key `{key}` in [[extras]] (known: icon, command, opens, status, interface, \
+                     side; for custom buttons: {})",
+                    CUSTOM_KEYS.join(", ")
                 ));
             }
         };
@@ -376,6 +960,69 @@ pub fn config_path() -> Option<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
     Some(base.join("fnstrip/config.toml"))
+}
+
+/// Where the config at `path` has its rows: `rows/` beside it.
+#[must_use]
+pub fn rows_directory(path: &Path) -> PathBuf {
+    path.with_file_name("rows")
+}
+
+/// The row files in `directory`, in name order (the order Fn shows them).
+#[must_use]
+pub fn row_files(directory: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "toml")
+                && !path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with('.'))
+                && path.is_file()
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// The folders in `directory`, in name order.
+fn subfolders(directory: &Path) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    folders.sort();
+    folders
+}
+
+/// Every file that could be a row or a subrow, for the config at `path`.
+#[must_use]
+pub fn all_row_files(path: &Path) -> Vec<PathBuf> {
+    let directory = rows_directory(path);
+    let mut files = row_files(&directory);
+    files.extend(
+        subfolders(&directory)
+            .iter()
+            .flat_map(|folder| row_files(folder)),
+    );
+    files
+}
+
+/// What `opens` calls the row in the file at `path`: see [`RowConfig::name`].
+fn row_name(path: &Path) -> String {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let after = stem.trim_start_matches(|char: char| char.is_ascii_digit());
+    match after.strip_prefix(['-', '_', ' ']) {
+        Some(name) if after.len() < stem.len() && !name.is_empty() => name.to_owned(),
+        _ => stem.into_owned(),
+    }
 }
 
 /// Drops a `#` comment that isn't inside a string.
@@ -455,6 +1102,24 @@ mod tests {
         assert!(!config.function_row_first);
     }
 
+    /// The whole `[[extras]]` examples in the default config's comments work as written.
+    #[test]
+    fn the_documented_examples_parse() {
+        let mut examples = String::new();
+        let mut inside = false;
+        for line in DEFAULT_CONFIG.lines() {
+            let example = line.strip_prefix("#   ").unwrap_or_default();
+            inside = !example.is_empty() && (inside || example == "[[extras]]");
+            if inside {
+                examples.push_str(example);
+                examples.push('\n');
+            }
+        }
+        let config = clean(&examples);
+        let custom = config.extras.iter().filter(|extra| extra.custom.is_some());
+        assert_eq!((config.extras.len(), custom.count()), (4, 2), "{examples}");
+    }
+
     #[test]
     fn parses_entries_comments_and_both_string_kinds() {
         let config = clean(
@@ -476,14 +1141,22 @@ mod tests {
                 ExtraConfig {
                     icon: ExtraIcon::Mic,
                     command: r##"echo "# not a comment""##.to_owned(),
+                    opens: None,
                     status: Some(r#"test "$X" = 1"#.to_owned()),
                     interface: None,
+                    right: false,
+                    at_login: None,
+                    custom: None,
                 },
                 ExtraConfig {
                     icon: ExtraIcon::Camera,
                     command: "webcam toggle".to_owned(),
+                    opens: None,
                     status: None,
                     interface: None,
+                    right: false,
+                    at_login: None,
+                    custom: None,
                 },
             ]
         );
@@ -496,6 +1169,428 @@ mod tests {
         assert_eq!(config.extras[0].icon, ExtraIcon::Cpu);
         assert_eq!(config.extras[0].command, "");
         assert_eq!(config.extras[1].interface.as_deref(), Some("wlan0"));
+    }
+
+    #[test]
+    fn a_custom_button_takes_its_source_and_layout() {
+        let config = clean(
+            r#"
+            [[extras]]
+            icon = "custom"
+            source = "$XDG_RUNTIME_DIR/claude-status.json"
+            label = "{model.display_name}"
+            bar1 = "{rate_limits.five_hour.used_percentage}"
+            text1 = "{rate_limits.five_hour.resets_at|left}"
+            text2 = "plain"
+            warn = 75
+            alert = "95%"
+            stale = "15m"
+            command = "xdg-open https://claude.ai"
+            "#,
+        );
+        let button = &config.extras[0];
+        assert!(button.right, "custom buttons sit with the meters");
+        assert_eq!(button.command, "xdg-open https://claude.ai");
+        let custom = button.custom.as_ref().unwrap();
+        assert_eq!(
+            custom.source,
+            CustomSource::File("$XDG_RUNTIME_DIR/claude-status.json".to_owned())
+        );
+        assert_eq!(custom.label.as_deref(), Some("{model.display_name}"));
+        assert_eq!(custom.rows.len(), 2);
+        assert_eq!(
+            custom.rows[1],
+            CustomRow {
+                bar: None,
+                text: Some("plain".to_owned())
+            }
+        );
+        assert_eq!(
+            (custom.warn, custom.alert, custom.stale),
+            (Some(75), Some(95), Some(900))
+        );
+    }
+
+    #[test]
+    fn custom_buttons_and_sides_report_their_mistakes() {
+        for (text, wanted) in [
+            (
+                "[[extras]]\nicon = \"custom\"\nlabel = \"{x}\"",
+                "no `source`",
+            ),
+            (
+                "[[extras]]\nicon = \"custom\"\nsource = \"f\"",
+                "shows nothing",
+            ),
+            (
+                "[[extras]]\nicon = \"custom\"\nsource = \"f\"\nsource_command = \"c\"\nlabel = \"x\"",
+                "not both",
+            ),
+            (
+                "[[extras]]\nicon = \"custom\"\nsource = \"f\"\nlabel = \"x\"\nwarn = \"120\"",
+                "0 to 100",
+            ),
+            (
+                "[[extras]]\nicon = \"custom\"\nsource = \"f\"\nlabel = \"x\"\nstale = \"soon\"",
+                "like",
+            ),
+            (
+                "[[extras]]\nicon = \"custom\"\nsource = \"f\"\nlabel = \"{a|rond}\"",
+                "unknown filter `|rond`",
+            ),
+            (
+                "[[extras]]\nicon = \"cpu\"\nlabel = \"x\"",
+                "for custom buttons",
+            ),
+            ("[[extras]]\nicon = \"cpu\"\nside = \"middle\"", "left\" or"),
+        ] {
+            let (config, problems) = Config::parse(text);
+            assert!(config.extras.is_empty(), "{text}");
+            assert!(
+                problems
+                    .iter()
+                    .any(|problem| problem.message.contains(wanted)),
+                "{text}: {problems:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_button_can_be_only_text_or_open_a_row() {
+        let config = clean(
+            "[[extras]]\nicon = \"custom\"\nlabel = \"Radio\"\nopens = \"radio\"\n\
+             [[extras]]\nicon = \"mic\"\nopens = \"meeting\"",
+        );
+        let text = config.extras[0].custom.as_ref().unwrap();
+        assert_eq!(text.source, CustomSource::None);
+        assert_eq!(config.extras[1].opens.as_deref(), Some("meeting"));
+        assert!(
+            problem("[[extras]]\nicon = \"cpu\"\ncommand = \"x\"\nopens = \"y\"")
+                .1
+                .contains("not both")
+        );
+    }
+
+    #[test]
+    fn rows_come_from_files_in_name_order() {
+        let directory = env::temp_dir().join(format!("fnstrip-rows-{}", std::process::id()));
+        let rows = directory.join("rows");
+        fs::create_dir_all(&rows).unwrap();
+        let button = "[[extras]]\nicon = \"cpu\"\n";
+        let write = |name: &str, text: &str| fs::write(rows.join(name), text).unwrap();
+        fs::write(
+            directory.join("config.toml"),
+            "[[extras]]\nicon = \"mem\"\nopens = \"radio\"\n[[extras]]\nicon = \"cpu\"\nopens = \"nope\"\n",
+        )
+        .unwrap();
+        write("10-radio.toml", button);
+        write("7-radio.toml.off", button);
+        write("20-radio.toml", button);
+        write("agents.toml", &format!("{button}{button}"));
+        write("main.toml", button);
+        write("empty.toml", "");
+        write("settings.toml", &format!("theme = \"mono\"\n{button}"));
+        write("notes.txt", "not a row");
+        write(".hidden.toml", button);
+        let (config, problems) = Config::read_from(&directory.join("config.toml"));
+        let (absent, none) = Config::read_from(&directory.join("rows/no/config.toml"));
+        fs::remove_dir_all(&directory).unwrap();
+        let names: Vec<(&str, usize)> = config
+            .all_rows()
+            .map(|(name, extras)| (name, extras.len()))
+            .collect();
+        assert_eq!(
+            names,
+            [("main", 2), ("radio", 1), ("agents", 2), ("settings", 1)]
+        );
+        assert_eq!(config.row_index("radio"), Some(1));
+        for (file, name) in [
+            ("2-radio", "radio"),
+            ("01_a-b", "a-b"),
+            ("80s", "80s"),
+            ("-x", "-x"),
+            ("3-", "3-"),
+        ] {
+            assert_eq!(row_name(Path::new(&format!("{file}.toml"))), name);
+        }
+        assert_eq!(config.theme, Theme::DEFAULT, "a row can't change the theme");
+        let problems: Vec<String> = problems.iter().map(ToString::to_string).collect();
+        assert_eq!(problems.len(), 5, "{problems:?}");
+        for wanted in [
+            "empty.toml: no buttons",
+            "main.toml: a row can't be called",
+            "settings.toml: a row holds only",
+            "config.toml: opens = \"nope\": no such row (there are: main, radio, agents, settings)",
+            "20-radio.toml: there's already a row called `radio`",
+        ] {
+            assert!(
+                problems.iter().any(|problem| problem.contains(wanted)),
+                "{wanted}: {problems:?}"
+            );
+        }
+        assert_eq!((absent, none), (Config::default_config(), Vec::new()));
+    }
+
+    /// The rows in `examples/rows/` work as they are.
+    #[test]
+    fn the_example_rows_work_all_together() {
+        // `examples/` is laid out like ~/.config/fnstrip, without a config.toml.
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+        let (config, problems) = Config::read_from(&examples.join("config.toml"));
+        assert!(problems.is_empty(), "{problems:?}");
+        let files = row_files(&examples.join("rows"));
+        assert_eq!(
+            config.rows.len(),
+            all_row_files(&examples.join("config.toml")).len()
+        );
+        for (number, file) in files.iter().enumerate() {
+            let file = file.file_name().unwrap().to_string_lossy();
+            assert!(file.starts_with(&format!("{number:02}-")), "{file}");
+        }
+        assert_eq!(config.menu_index(), Some(1));
+        let menu = &config.rows[0];
+        assert_eq!(menu.extras.len(), files.len() - 1);
+        assert!(menu.extras.len() <= MAX_ROWS);
+        for (button, row) in menu.extras.iter().zip(&config.rows[1..]) {
+            assert_eq!(button.opens.as_deref(), Some(row.name.as_str()));
+        }
+        // Every subrow can be reached.
+        for row in config.rows.iter().filter(|row| row.parent().is_some()) {
+            let opens = |extra: &ExtraConfig| extra.opens.as_deref() == Some(row.name.as_str());
+            assert!(
+                config.all_rows().any(|(name, extras)| {
+                    Some(name) == row.parent() && extras.iter().any(opens)
+                }),
+                "nothing opens {}",
+                row.name
+            );
+        }
+    }
+
+    /// Configs people have must keep working, and keep meaning the same. If this fails, change
+    /// the code, not these files: something new belongs in a new setting.
+    #[test]
+    fn configs_of_past_releases_still_work() {
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/configs");
+        let icons = |config: &Config| -> Vec<ExtraIcon> {
+            config.extras.iter().map(|extra| extra.icon).collect()
+        };
+        let mut seen = 0;
+        for file in row_files(&directory) {
+            // As that release's user has it: no rows/, no menu.
+            let (config, problems) = Config::read_from(&file);
+            assert!(problems.is_empty(), "{problems:?}");
+            assert!(config.rows.is_empty() && config.menu_index().is_none());
+            for extra in &config.extras {
+                assert!(extra.opens.is_none() && extra.custom.is_none());
+                assert_eq!(extra.right, extra.icon.is_meter());
+            }
+            seen += 1;
+            if !file.ends_with("v0.5.0-everything.toml") {
+                // The defaults changed nothing but comments since 0.1.0.
+                assert_eq!(config, Config::default_config(), "{}", file.display());
+                continue;
+            }
+            assert!(config.function_row_first && config.fahrenheit);
+            assert!(!config.startup_animation);
+            let mut theme = Theme::named("mono").unwrap();
+            for name in Theme::COLOR_NAMES {
+                theme.set(name, "#123456").unwrap();
+            }
+            assert_eq!(config.theme, theme);
+            let names = [
+                "camera", "mic", "vpn", "cpu", "mem", "disk", "net", "battery", "temp", "fan",
+            ];
+            assert_eq!(
+                icons(&config),
+                names.map(|name| ExtraIcon::from_name(name).unwrap())
+            );
+            for (extra, name) in config.extras.iter().zip(names) {
+                assert_eq!(extra.command, format!("tap-{name}"));
+                assert_eq!(extra.status, Some(format!("is-{name}")));
+                let interface = matches!(name, "vpn" | "net").then(|| format!("if-{name}"));
+                assert_eq!(extra.interface, interface);
+            }
+        }
+        assert_eq!(seen, 4);
+    }
+
+    /// The same promise, for what 0.6.0 added: custom buttons, rows, subrows and the menu.
+    #[test]
+    fn rows_and_custom_buttons_of_0_6_0_still_work() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/configs/v0.6.0/config.toml");
+        let (config, problems) = Config::read_from(&file);
+        assert!(problems.is_empty(), "{problems:?}");
+        let [cpu, mic, first, second] = &config.extras[..] else {
+            panic!("{:?}", config.extras);
+        };
+        assert_eq!((cpu.opens.as_deref(), cpu.right), (Some("more"), false));
+        assert_eq!(
+            (mic.at_login.as_deref(), mic.right),
+            (Some("login-mic"), true)
+        );
+        assert_eq!(first.status.as_deref(), Some("is-custom"));
+        let row = |bar: Option<&str>, text: &str| CustomRow {
+            bar: bar.map(str::to_owned),
+            text: Some(text.to_owned()),
+        };
+        let expected = CustomConfig {
+            source: CustomSource::File("~/values.json".to_owned()),
+            label: Some("One\nTwo".to_owned()),
+            image: Some("{icon}".to_owned()),
+            rows: vec![
+                row(Some("{a.b|percent|invert}"), "{list.0|left}"),
+                row(Some("{c}"), "{d|round} left"),
+            ],
+            warn: Some(75),
+            alert: Some(95),
+            stale: Some(900),
+            every: None,
+        };
+        assert_eq!(first.custom.as_ref(), Some(&expected));
+        assert_eq!(second.command, "tap-custom");
+        let second = second.custom.as_ref().unwrap();
+        assert_eq!(second.source, CustomSource::Command("values".to_owned()));
+        assert_eq!(
+            (second.every, &second.rows[..]),
+            (Some(30), &[row(None, "{name}")][..])
+        );
+        let names: Vec<&str> = config.rows.iter().map(|row| row.name.as_str()).collect();
+        assert_eq!(names, ["menu", "more", "more/sub"]);
+        assert_eq!(config.rows[1].title(), "More of it");
+        let opens = |row: usize, button: usize| config.rows[row].extras[button].opens.as_deref();
+        assert_eq!(config.menu_index(), Some(1));
+        assert_eq!(opens(0, 0), Some("more"));
+        assert_eq!((opens(1, 0), opens(1, 1)), (Some("more/sub"), Some("main")));
+        let sub = &config.rows[2].extras[0];
+        assert_eq!(sub.custom.as_ref().unwrap().image.as_deref(), Some("😀"));
+        assert_eq!(sub.command, "tap-sub");
+    }
+
+    #[test]
+    fn a_menu_fills_itself() {
+        let directory = std::env::temp_dir().join(format!("fnstrip-menu-{}", std::process::id()));
+        let path = directory.join("config.toml");
+        let rows = rows_directory(&path);
+        fs::create_dir_all(&rows).unwrap();
+        let write = |name: &str, text: &str| fs::write(rows.join(name), text).unwrap();
+        let button = "[[extras]]\nicon = \"cpu\"\n";
+        fs::write(&path, format!("menu = true\n{button}")).unwrap();
+        write("00-menu.toml", "menu = true\n");
+        // Alone, it has nothing to show.
+        let (config, problems) = Config::read_from(&path);
+        assert_eq!((config.rows.len(), config.menu_index()), (0, None));
+        assert_eq!(problems.len(), 1, "not in config.toml: {problems:?}");
+        fs::write(&path, button).unwrap();
+        for number in 1..=12 {
+            write(&format!("{number:02}-row-{number}.toml"), button);
+        }
+        write("02-row-2.toml", &format!("title = \"Two\"\n{button}"));
+        write("03-row-3.toml", "menu = true\n");
+        let (config, problems) = Config::read_from(&path);
+        let problems: Vec<String> = problems.iter().map(ToString::to_string).collect();
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(problems[0].contains("is the menu already"), "{problems:?}");
+        assert!(
+            problems[1].contains("12-row-12.toml: at most 10 rows"),
+            "{problems:?}"
+        );
+        assert_eq!(config.menu_index(), Some(1));
+        let menu = &config.rows[0].extras;
+        assert_eq!((menu.len(), config.rows.len()), (MAX_ROWS, MAX_ROWS + 1));
+        let label = |index: usize| menu[index].custom.as_ref().unwrap().label.clone().unwrap();
+        assert_eq!((label(0).as_str(), label(1).as_str()), ("Row 1", "Two"));
+        assert_eq!(menu[2].opens.as_deref(), Some("row-4"));
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_folder_holds_the_subrows_of_its_row() {
+        let directory = std::env::temp_dir().join(format!("fnstrip-sub-{}", std::process::id()));
+        let path = directory.join("config.toml");
+        let rows = rows_directory(&path);
+        for folder in ["agents/deeper", "main", "04-agents", "scripts"] {
+            fs::create_dir_all(rows.join(folder)).unwrap();
+        }
+        let write = |name: &str, text: &str| fs::write(rows.join(name), text).unwrap();
+        let button = "[[extras]]\nicon = \"cpu\"\n";
+        fs::write(&path, format!("{button}opens = \"main/more\"\n")).unwrap();
+        write("00-menu.toml", "menu = true\n");
+        write(
+            "04-agents.toml",
+            &format!("{button}opens = \"agents/claude\"\n{button}opens = \"claude\"\n"),
+        );
+        write("agents/01-claude.toml", button);
+        write(
+            "agents/02-codex.toml",
+            &format!("title = \"Codex\"\n{button}"),
+        );
+        write("agents/03-menu.toml", "menu = true\n");
+        write("agents/deeper/x.toml", button);
+        write("main/more.toml", button);
+        write("04-agents/lost.toml", button);
+        write("scripts/a.sh", "true");
+        let (config, problems) = Config::read_from(&path);
+        let watched = all_row_files(&path).len();
+        fs::remove_dir_all(&directory).unwrap();
+        let names: Vec<&str> = config.all_rows().map(|(name, _)| name).collect();
+        assert_eq!(
+            names,
+            [
+                "main",
+                "menu",
+                "agents",
+                "main/more",
+                "agents/claude",
+                "agents/codex"
+            ]
+        );
+        let menu = &config.rows[0].extras;
+        assert_eq!(menu.len(), 1, "no subrows in the menu");
+        assert_eq!(menu[0].opens.as_deref(), Some("agents"));
+        assert_eq!(config.rows[3].title(), "Claude");
+        assert_eq!(config.rows[3].parent(), Some("agents"));
+        assert_eq!(watched, 7);
+        let problems: Vec<String> = problems.iter().map(ToString::to_string).collect();
+        assert_eq!(problems.len(), 3, "{problems:?}");
+        for wanted in [
+            "agents/03-menu.toml: the menu is for",
+            "04-agents: its rows aren't used",
+            "opens = \"claude\": no such row",
+        ] {
+            assert!(
+                problems.iter().any(|problem| problem.contains(wanted)),
+                "{wanted}: {problems:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn any_button_can_change_sides() {
+        let config = clean(
+            "[[extras]]\nicon = \"cpu\"\nside = \"left\"\n[[extras]]\nicon = \"mic\"\ncommand = \"x\"\nside = \"right\"\n[[extras]]\nicon = \"mem\"",
+        );
+        let sides: Vec<bool> = config.extras.iter().map(|extra| extra.right).collect();
+        assert_eq!(sides, [false, true, true]);
+    }
+
+    #[test]
+    fn a_button_can_have_a_command_for_each_login() {
+        let config = clean("[[extras]]\nicon = \"mic\"\ncommand = \"x\"\nat_login = \"unmute\"");
+        assert_eq!(config.extras[0].at_login.as_deref(), Some("unmute"));
+        let shipped = Config::default_config();
+        assert!(shipped.extras.iter().all(|extra| extra.at_login.is_none()));
+    }
+
+    #[test]
+    fn durations_take_a_unit() {
+        assert_eq!(parse_duration("90"), Some(90));
+        assert_eq!(parse_duration("90s"), Some(90));
+        assert_eq!(parse_duration("15m"), Some(900));
+        assert_eq!(parse_duration("2h"), Some(7200));
+        assert_eq!(parse_duration("1d"), Some(86_400));
+        assert_eq!(parse_duration("m"), None);
+        assert_eq!(parse_duration("5y"), None);
     }
 
     #[test]

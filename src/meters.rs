@@ -192,7 +192,7 @@ impl Meter {
             ExtraIcon::Battery => (Kind::Battery, None, false),
             ExtraIcon::Temperature => (Kind::Temperature, None, false),
             ExtraIcon::Fan => (Kind::Fan, None, false),
-            ExtraIcon::Camera | ExtraIcon::Mic => return None,
+            ExtraIcon::Camera | ExtraIcon::Mic | ExtraIcon::Custom => return None,
         };
         let capacity = width.div_ceil(COLUMN_WIDTH);
         Some(Self {

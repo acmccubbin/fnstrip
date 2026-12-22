@@ -1,0 +1,3 @@
+# The version and source fingerprint of the latest release (see build.rs and CONTRIBUTING.md).
+# Set in the release commit; a build from any other source names itself +modified.
+0.6.0 1a56ebc9a1d85123

@@ -1,0 +1,131 @@
+# Music: controls for whatever is playing, in Spotify, Plex, a browser, mpv or another player.
+#
+# The bar's main row has previous, play and next too. This row adds what's playing, how far it is,
+# skipping within it, shuffle, and a choice of player when several are open.
+#
+# This is an example to build on. One player only, volume, stars, other players and other
+# distributions are at the end of this file.
+#
+# It needs playerctl. Put music.sh in the same folder as this file. Tried on Omarchy (Arch) with
+# Plex, YouTube in a browser, and mpv playing files and radio.
+
+title = "Music"
+
+[[extras]]
+icon = "custom"
+side = "left"
+label = "⏮"
+command = "sh ~/.config/fnstrip/rows/music.sh previous"
+
+[[extras]]
+# Lit while it plays, with how far it is and the time left. A tap plays or pauses.
+icon = "custom"
+side = "left"
+label = "{icon}"
+source_command = "sh ~/.config/fnstrip/rows/music.sh"
+bar1 = "{part}"
+text1 = "{left}"
+command = "sh ~/.config/fnstrip/rows/music.sh play"
+status = "sh ~/.config/fnstrip/rows/music.sh | grep -qx icon=⏸"
+
+[[extras]]
+icon = "custom"
+side = "left"
+label = "⏭"
+command = "sh ~/.config/fnstrip/rows/music.sh next"
+
+[[extras]]
+# For podcasts and films, say. Change the seconds in the label and in the command.
+icon = "custom"
+side = "left"
+label = "Back\n10 s"
+command = "sh ~/.config/fnstrip/rows/music.sh seek 10-"
+
+[[extras]]
+icon = "custom"
+side = "left"
+label = "Forward\n30 s"
+command = "sh ~/.config/fnstrip/rows/music.sh seek 30+"
+
+[[extras]]
+# Lit while it's on. Not every player has it: most browsers don't, nor does radio.
+icon = "custom"
+side = "left"
+label = "Shuffle"
+command = "sh ~/.config/fnstrip/rows/music.sh shuffle"
+status = "sh ~/.config/fnstrip/rows/music.sh shuffling"
+
+[[extras]]
+# Which player this row controls. With several open, a tap takes the next one, until it closes.
+icon = "custom"
+label = "Player"
+source_command = "sh ~/.config/fnstrip/rows/music.sh"
+every = "3s"
+text1 = "{player}"
+command = "sh ~/.config/fnstrip/rows/music.sh switch"
+
+[[extras]]
+# The song and who it's by. A tap plays or pauses.
+icon = "custom"
+source_command = "sh ~/.config/fnstrip/rows/music.sh"
+every = "2s"
+text1 = "{title}"
+text2 = "{artist}"
+command = "sh ~/.config/fnstrip/rows/music.sh play"
+
+[[extras]]
+# Radio stations, in a row of their own: music/01-radio.toml.
+icon = "custom"
+label = "Radio ›"
+opens = "music/radio"
+
+# ---- More buttons --------------------------------------------------------------------------
+#
+# There's room for one more here (a row holds 10). To use one of these, take the "# " off its lines.
+#
+# The player's own volume, not the computer's (not every player lets you):
+#
+# [[extras]]
+# icon = "custom"
+# label = "Music\nlouder"
+# command = "playerctl volume 0.1+"
+#
+# [[extras]]
+# icon = "custom"
+# label = "Music\nsofter"
+# command = "playerctl volume 0.1-"
+#
+# Start a player. systemd-run keeps it open when fnstrip restarts:
+#
+# [[extras]]
+# icon = "custom"
+# label = "Spotify"
+# command = "systemd-run --user --collect spotify"
+#
+# ---- Which player --------------------------------------------------------------------------
+#
+# It controls the player you switched to, or else the one that's playing. The main row's buttons
+# choose for themselves, and take the first one the system lists, so the two can differ.
+#
+# For only some players, put PLAYERS=spotify, or PLAYERS=spotify,mpv, in front of `sh` in every
+# command here. `playerctl -l` lists the names of those that are open.
+#
+#   Plex                works, here and with the main row's buttons (tried)
+#   Spotify, VLC        should work as they are
+#   Browsers            YouTube works (tried); most sites with sound should. The site decides
+#                       whether there's a next and previous
+#   mpv                 needs its add-on: see "The bar's main play button" in
+#                       music/01-radio.toml
+#   MPD                 needs mpd-mpris or mpDris2
+#
+# If a player isn't listed, it doesn't announce itself to the desktop (which is called MPRIS); look
+# for an add-on or a setting with that name.
+#
+# ---- Other distributions -------------------------------------------------------------------
+#
+# Only tried on Omarchy. Nothing here is Omarchy's own, and the package is called playerctl:
+#
+#   Arch, Omarchy       sudo pacman -S playerctl
+#   Debian, Ubuntu      sudo apt install playerctl
+#   Fedora              sudo dnf install playerctl
+#   openSUSE            sudo zypper install playerctl

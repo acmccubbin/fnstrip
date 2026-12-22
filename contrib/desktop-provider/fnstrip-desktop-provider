@@ -1,13 +1,17 @@
 #!/bin/sh
 # A generic T1Bridge desktop provider: output volume and mute through PipeWire (wpctl), media
-# keys through MPRIS on the session bus (busctl), and a notification if the renderer falls
-# back. The contract is T1Bridge's docs/interfaces.md, "Desktop provider v1".
+# keys through MPRIS on the session bus (busctl), and if the renderer exits, a notification
+# and another try: T1Bridge starts the renderer once, then draws its own bar until the
+# service restarts. The contract is T1Bridge's docs/interfaces.md, "Desktop provider v1".
 #
 # Install to ~/.local/bin/fnstrip-desktop-provider, then point the service at it; see the
 # README. It runs as you, and each call must finish within 500 ms.
 
 SINK=@DEFAULT_AUDIO_SINK@
 CAP_AUDIO=1 CAP_MEDIA=2 CAP_NOTIFY=4
+SERVICE=t1-touchbar.service
+# Tries again at most this many times in this many seconds.
+RETRIES=3 RETRY_WINDOW=1800
 
 # The first media player on the session bus, if any.
 player() {
@@ -21,8 +25,24 @@ media() {
   busctl --user call "$name" /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2.Player "$1"
 }
 
+# Restarts the service in 10 seconds (from outside it, as the restart stops this script too).
+# Not while the service is stopping, and try-restart leaves a stopped one stopped.
+retry() {
+  [ -n "${XDG_RUNTIME_DIR:-}" ] || return 1
+  [ "$(systemctl --user show -p ActiveState --value "$SERVICE" 2>/dev/null)" = active ] || return 1
+  tries=$XDG_RUNTIME_DIR/fnstrip-retries
+  now=$(date +%s)
+  recent=$(awk -v since=$((now - RETRY_WINDOW)) '$1 > since { print $1 }' "$tries" 2>/dev/null)
+  [ "$(printf '%s\n' "$recent" | grep -c .)" -lt "$RETRIES" ] || return 1
+  systemd-run --user --quiet --collect --unit=fnstrip-retry --on-active=10s \
+    --timer-property=AccuracySec=1s systemctl --user try-restart "$SERVICE" \
+    >/dev/null 2>&1 || return 1
+  printf '%s\n%s\n' "$recent" "$now" >"$tries"
+}
+
 status() {
-  capabilities=0
+  # The notification also triggers the retry, so it's always on offer.
+  capabilities=$CAP_NOTIFY
   volume=-
   muted=-
   # "Volume: 0.42" or "Volume: 0.42 [MUTED]"; PipeWire allows more than 100%, the contract doesn't.
@@ -37,7 +57,6 @@ status() {
     fi
   fi
   [ -n "$(player)" ] && capabilities=$((capabilities | CAP_MEDIA))
-  command -v notify-send >/dev/null 2>&1 && capabilities=$((capabilities | CAP_NOTIFY))
   printf 'T1BRIDGE-DESKTOP 1 %s %s %s\n' "$capabilities" "$volume" "$muted"
 }
 
@@ -57,10 +76,18 @@ case ${2:-} in
   media-next) media Next ;;
   notify-renderer-fallback)
     case ${3:-} in
-      selection-unavailable | selection-exited) ;;
+      selection-exited)
+        if retry; then
+          next="Trying it again in 10 seconds."
+        else
+          next="To try it again: systemctl --user restart $SERVICE"
+        fi
+        ;;
+      selection-unavailable) next="It couldn't be started: run fnstrip --check." ;;
       *) exit 2 ;;
     esac
-    notify-send -a fnstrip "Touch Bar" "fnstrip is not running ($3); using the built-in renderer."
+    command -v notify-send >/dev/null 2>&1 || exit 0
+    notify-send -a fnstrip "Touch Bar" "fnstrip stopped; T1Bridge's own bar is showing. $next"
     ;;
   *) exit 2 ;;
 esac

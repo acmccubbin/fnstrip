@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""The one and only writer of /dev/video10 ("T1 camera (browser)").
+
+Chrome drops a v4l2loopback camera when its writer closes, even for a moment, so the
+feed never changes hands. This process holds the device for the whole session and
+sends either:
+  - the live camera, whose frames t1-webcam.service writes, decoded, into the FIFO
+    $XDG_RUNTIME_DIR/t1-webcam.yuv while it runs, or
+  - a still card (camera-starting.png, camera-off.png; readable plain and mirrored).
+
+It also makes the camera follow the apps: v4l2loopback says when one starts or stops
+watching, and t1-webcam.service is started and stopped to match. `webcam off` during a
+call blocks it (the file $XDG_RUNTIME_DIR/t1-webcam.blocked) until `webcam on`.
+Frames are raw 1280x720 yuv420p; an ffmpeg child turns them into the V4L2 output.
+Install to ~/.local/bin/t1-webcam-feed; run by t1-webcam-feed.service.
+"""
+import fcntl, os, select, stat, struct, subprocess, sys, time
+
+W, H = 1280, 720
+FRAME = W * H * 3 // 2
+CARDS = os.path.expanduser("~/.local/share/t1-webcam/")
+RUNTIME = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+FIFO = os.path.join(RUNTIME, "t1-webcam.yuv")
+WATCHED = os.path.join(RUNTIME, "t1-webcam.watched")   # exists while an app watches
+BLOCKED = os.path.join(RUNTIME, "t1-webcam.blocked")   # exists while the user blocks it
+DEVICE = "/dev/video10"
+SERVICE = os.environ.get("T1_WEBCAM_SERVICE", "t1-webcam.service")   # another one, to test
+CAMERA_GONE = 0.5        # no camera bytes for this long: back to the card
+WATCH_AFTER = 0.3        # an app that only looks the camera over doesn't turn it on
+LEAVE_AFTER = 1.5        # Chrome stops and restarts within this without leaving
+STARTING = 8.0           # a camera that takes longer isn't coming: the "off" card
+F_SETPIPE_SZ = 1031
+
+# v4l2loopback's "client usage" event (0.13 and later), and the ioctls to get it.
+CLIENT_USAGE = 0x08000000 + 0x08E00000 + 1
+SEND_INITIAL = 1
+VIDIOC_SUBSCRIBE_EVENT = (1 << 30) | (32 << 16) | (ord("V") << 8) | 90
+VIDIOC_DQEVENT = (2 << 30) | (136 << 16) | (ord("V") << 8) | 89
+
+
+class Follow:
+    """Decides when the camera starts and stops, from whether an app is watching."""
+
+    def __init__(self):
+        self.first = self.last = self.asked = None
+        self.watching = False
+
+    def step(self, now, watched, blocked):
+        """"start", "stop" or None, at time `now`."""
+        if watched:
+            self.last = now
+            if self.first is None:
+                self.first = now
+        elif self.last is not None and now - self.last > LEAVE_AFTER:
+            self.first = self.last = self.asked = None
+            if self.watching:
+                self.watching = False
+                return "stop"
+        if watched and now - self.first >= WATCH_AFTER:
+            self.watching = True
+        if blocked:
+            self.asked = None
+        elif self.watching and self.asked is None:
+            self.asked = now
+            return "start"
+        return None
+
+    def starting(self, now, blocked):
+        """Whether the card should say that the camera is on its way."""
+        return not blocked and (self.asked is None or now - self.asked < STARTING)
+
+
+class Viewers:
+    """Whether an app is streaming from the device. Never streams itself."""
+
+    def __init__(self):
+        self.fd = os.open(DEVICE, os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
+        self.streaming = False
+        try:
+            fcntl.ioctl(self.fd, VIDIOC_SUBSCRIBE_EVENT,
+                        struct.pack("<8I", CLIENT_USAGE, 0, SEND_INITIAL, 0, 0, 0, 0, 0))
+        except OSError as error:
+            print(f"t1-webcam-feed: this v4l2loopback doesn't say who's watching ({error}): "
+                  "turn the camera on and off with `webcam`", file=sys.stderr)
+            os.close(self.fd)
+            self.fd = None
+
+    def read_events(self):
+        while select.select([], [], [self.fd], 0)[2]:
+            event = bytearray(136)
+            try:
+                fcntl.ioctl(self.fd, VIDIOC_DQEVENT, event)
+            except OSError:
+                return
+            kind, _, count = struct.unpack_from("<3I", event)
+            if kind == CLIENT_USAGE:
+                self.streaming = count > 0
+
+    def watched(self):
+        # An app that crashed may not say goodbye, but it no longer has the device open:
+        # only this and the ffmpeg child do.
+        if self.streaming:
+            try:
+                with open("/sys/module/v4l2loopback/refcnt") as openers:
+                    if int(openers.read()) <= 2:
+                        self.streaming = False
+            except (OSError, ValueError):
+                pass
+        return self.streaming
+
+
+def card_frame(name):
+    raw = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-i", CARDS + name,
+         "-vf", f"scale={W}:{H},format=yuv420p", "-frames:v", "1", "-f", "rawvideo", "-"],
+        check=True, stdout=subprocess.PIPE).stdout
+    if len(raw) != FRAME:
+        sys.exit(f"t1-webcam-feed: {name} is {len(raw)} bytes, expected {FRAME}")
+    return raw
+
+
+def open_fifo():
+    if os.path.exists(FIFO) and not stat.S_ISFIFO(os.stat(FIFO).st_mode):
+        os.unlink(FIFO)
+    if not os.path.exists(FIFO):
+        os.mkfifo(FIFO, 0o600)
+    # Read-write so the FIFO never reports end-of-file between camera sessions.
+    fd = os.open(FIFO, os.O_RDWR | os.O_NONBLOCK)
+    try:
+        fcntl.fcntl(fd, F_SETPIPE_SZ, 1 << 20)
+    except OSError:
+        pass
+    return fd
+
+
+def mark_watched(watching):
+    if watching:
+        open(WATCHED, "w").close()
+    elif os.path.exists(WATCHED):
+        os.unlink(WATCHED)
+
+
+def main():
+    off = card_frame("camera-off.png")
+    # Not there if only this script was updated.
+    starting = card_frame("camera-starting.png") if os.path.exists(CARDS + "camera-starting.png") else off
+    fd = open_fifo()
+    mark_watched(False)
+    writer = subprocess.Popen(
+        ["ffmpeg", "-hide_banner", "-loglevel", "warning",
+         "-f", "rawvideo", "-pix_fmt", "yuv420p", "-video_size", f"{W}x{H}", "-framerate", "30",
+         "-i", "pipe:0",
+         # Without these ffmpeg queues several frames before its first write, which at
+         # one card frame a second keeps the device unlisted for seconds.
+         "-threads", "1", "-filter_threads", "1", "-flush_packets", "1",
+         "-c:v", "rawvideo", "-f", "v4l2", DEVICE],
+        stdin=subprocess.PIPE)
+    out = writer.stdin
+    viewers, follow = Viewers(), Follow()
+    follows = viewers.fd is not None
+    shown = None
+    buf = bytearray()
+    last_bytes = last_camera = last_card = 0.0
+    try:
+        while writer.poll() is None:
+            events = [viewers.fd] if follows else []
+            ready, _, news = select.select([fd], [], events, 0.1 if follow.watching else 0.2)
+            now = time.monotonic()
+            blocked = os.path.exists(BLOCKED)
+            if follows:
+                if news:
+                    viewers.read_events()
+                before = follow.watching
+                action = follow.step(now, viewers.watched(), blocked)
+                if follow.watching != before:
+                    mark_watched(follow.watching)
+                if action:
+                    print("t1-webcam-feed: " + {
+                        "start": "an app is watching: starting the camera",
+                        "stop": "no app is watching: stopping the camera"}[action], flush=True)
+                    # Not waited for, and it starts and stops outside this service.
+                    subprocess.run(["systemctl", "--user", "--no-block", action, SERVICE])
+            if ready:
+                try:
+                    chunk = os.read(fd, 1 << 20)
+                except BlockingIOError:
+                    chunk = b""
+                if chunk:
+                    buf += chunk
+                    last_bytes = now
+                while len(buf) >= FRAME:
+                    out.write(buf[:FRAME])
+                    del buf[:FRAME]
+                    last_camera = now
+                out.flush()
+            if buf and now - last_bytes > CAMERA_GONE:
+                buf.clear()  # the camera stopped mid-frame; start the next session aligned
+            if now - last_camera > CAMERA_GONE:
+                card = starting if follows and follow.starting(now, blocked) else off
+                # Often enough while watched that Chrome doesn't take it for a stall.
+                interval = 0.2 if follow.watching else 1.0
+                if card is not shown or now - last_card >= interval:
+                    out.write(card)
+                    out.flush()
+                    last_card, shown = now, card
+            else:
+                shown = None
+    except BrokenPipeError:
+        pass
+    finally:
+        mark_watched(False)
+    sys.exit(f"t1-webcam-feed: v4l2 writer exited ({writer.wait()})")
+
+
+if __name__ == "__main__":
+    main()

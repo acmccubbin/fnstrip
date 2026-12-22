@@ -38,6 +38,8 @@ pub(crate) enum Symbol {
     },
     Thermometer,
     Fan,
+    /// A custom button before its face has anything to show: lines of text.
+    Lines,
 }
 
 /// What a cached mask is of (with its pixel size). Every frame draws the same few plates
@@ -103,6 +105,7 @@ const ARROWS_SIZE: (f64, f64) = (28.0, 28.0);
 const BATTERY_SIZE: (f64, f64) = (52.0, 22.0);
 const THERMOMETER_SIZE: (f64, f64) = (24.0, 30.0);
 const FAN_SIZE: (f64, f64) = (30.0, 30.0);
+const LINES_SIZE: (f64, f64) = (30.0, 24.0);
 
 pub(crate) fn draw_rounded_plate(
     frame: &mut Xrgb8888Frame<'_>,
@@ -188,6 +191,34 @@ fn in_plate(x: f64, y: f64, width: u32, height: u32, radius: u32) -> bool {
     let dx = x - center_x;
     let dy = y - center_y;
     dx * dx + dy * dy <= radius * radius
+}
+
+/// A "‹" in the middle of `bounds`: two strokes with round ends, smoothed at the edges.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss
+)]
+pub(crate) fn draw_back_arrow(
+    frame: &mut Xrgb8888Frame<'_>,
+    bounds: Rectangle,
+    color: Rgb,
+) -> Result<(), FramebufferError> {
+    let scale = bounds.height as f32 / 30.0;
+    let (reach, rise, half_stroke) = (4.0 * scale, 8.0 * scale, 1.6 * scale);
+    let (middle_x, middle_y) = (bounds.width as f32 / 2.0, bounds.height as f32 / 2.0);
+    let mask: Vec<u8> = (0..bounds.height)
+        .flat_map(|y| (0..bounds.width).map(move |x| (x as f32 + 0.5, y as f32 + 0.5)))
+        .map(|(x, y)| {
+            // From the arrow's point; both strokes at once, as they mirror each other.
+            let (x, y) = (x - (middle_x - reach), (y - middle_y).abs());
+            let (run, length) = (2.0 * reach, 4.0 * reach * reach + rise * rise);
+            let along = ((x * run + y * rise) / length).clamp(0.0, 1.0);
+            let distance = (x - along * run).hypot(y - along * rise);
+            ((half_stroke + 0.5 - distance).clamp(0.0, 1.0) * 255.0) as u8
+        })
+        .collect();
+    frame.blend_mask(bounds, &mask, color)
 }
 
 pub(crate) fn draw_label(
@@ -277,6 +308,7 @@ pub(crate) fn draw_symbol_with_halo(
             return draw_shape(frame, bounds, symbol, BATTERY_SIZE, color, shape);
         }
         Symbol::Fan => return draw_shape(frame, bounds, symbol, FAN_SIZE, color, fan),
+        Symbol::Lines => return draw_shape(frame, bounds, symbol, LINES_SIZE, color, lines),
         Symbol::Thermometer => {
             return draw_shape(frame, bounds, symbol, THERMOMETER_SIZE, color, thermometer);
         }
@@ -424,6 +456,13 @@ fn globe_shield(x: f64, y: f64) -> bool {
     }
     // Keep a gap between the globe and the shield.
     !shield(x, y, 2.2) && globe_at(x, y, (14.0, 15.0), 13.5)
+}
+
+/// Lines of text (30x24): three rounded bars, the last one shorter.
+fn lines(x: f64, y: f64) -> bool {
+    [(0.0, 30.0), (10.0, 30.0), (20.0, 19.0)]
+        .iter()
+        .any(|&(top, right)| in_rounded_rect(x, y, (0.0, top, right, top + 4.0), 2.0))
 }
 
 /// Processor chip (30x30): a framed die with three pins per side.

@@ -1,0 +1,138 @@
+# Radio: a button per station, and what's playing.
+#
+# Tap a station to play it, and again to stop it; it's lit while it plays. The last button shows
+# the song and who it's by, if the station sends them. A tap on it stops the radio, or plays the
+# last station again.
+#
+# This is an example to build on: swap the stations, or use the same pattern for something else.
+# More stations, your own music, the bar's main play button and other distributions are at the
+# end of this file.
+#
+# It needs mpv. Put radio.sh in rows/, the folder above this one. Tried on Omarchy (Arch) with mpv 0.42.
+
+title = "Radio"
+
+[[extras]]
+# Ambient and downtempo. SomaFM lives on its listeners' support: somafm.com.
+icon = "custom"
+side = "left"
+label = "Groove\nSalad"
+command = "sh ~/.config/fnstrip/rows/radio.sh 'Groove Salad' https://somafm.com/groovesalad.pls"
+status = "grep -qsx 'Groove Salad' $XDG_RUNTIME_DIR/fnstrip-radio"
+
+[[extras]]
+icon = "custom"
+side = "left"
+label = "Drone\nZone"
+command = "sh ~/.config/fnstrip/rows/radio.sh 'Drone Zone' https://somafm.com/dronezone.pls"
+status = "grep -qsx 'Drone Zone' $XDG_RUNTIME_DIR/fnstrip-radio"
+
+[[extras]]
+icon = "custom"
+side = "left"
+label = "Secret\nAgent"
+command = "sh ~/.config/fnstrip/rows/radio.sh 'Secret Agent' https://somafm.com/secretagent.pls"
+status = "grep -qsx 'Secret Agent' $XDG_RUNTIME_DIR/fnstrip-radio"
+
+[[extras]]
+# News.
+icon = "custom"
+side = "left"
+label = "BBC\nWorld"
+command = "sh ~/.config/fnstrip/rows/radio.sh 'BBC World Service' http://stream.live.vc.bbcmedia.co.uk/bbc_world_service"
+status = "grep -qsx 'BBC World Service' $XDG_RUNTIME_DIR/fnstrip-radio"
+
+[[extras]]
+# Jazz.
+icon = "custom"
+side = "left"
+label = "Jazz24\nSeattle"
+command = "sh ~/.config/fnstrip/rows/radio.sh 'Jazz24' https://knkx-live-a.edge.audiocdn.com/6285_256k"
+status = "grep -qsx 'Jazz24' $XDG_RUNTIME_DIR/fnstrip-radio"
+
+[[extras]]
+# Classical.
+icon = "custom"
+side = "left"
+label = "WQXR\nNew York"
+command = "sh ~/.config/fnstrip/rows/radio.sh 'WQXR' https://stream.wqxr.org/wqxr"
+status = "grep -qsx 'WQXR' $XDG_RUNTIME_DIR/fnstrip-radio"
+
+[[extras]]
+# For what plays in Spotify, a browser or another player, see 02-music.toml.
+icon = "custom"
+label = "{icon}"
+source_command = "sh ~/.config/fnstrip/rows/radio.sh"
+text1 = "{title}"
+text2 = "{artist}"
+command = "sh ~/.config/fnstrip/rows/radio.sh play"
+status = "test -e $XDG_RUNTIME_DIR/fnstrip-radio"
+
+# ---- More stations -------------------------------------------------------------------------
+#
+# A station is a name, which goes in two places, and an address: any stream or playlist that mpv
+# plays. There's room for three more buttons here (a row holds 10), or make another row. To use one
+# of these, take the "# " off its lines:
+#
+# [[extras]]
+# icon = "custom"
+# side = "left"
+# label = "Radio\nParadise"
+# command = "sh ~/.config/fnstrip/rows/radio.sh 'Radio Paradise' https://stream.radioparadise.com/mp3-128"
+# status = "grep -qsx 'Radio Paradise' $XDG_RUNTIME_DIR/fnstrip-radio"
+#
+# A folder of your own music, shuffled. MPV sets options for mpv; --volume=60 is another.
+#
+# [[extras]]
+# icon = "custom"
+# side = "left"
+# label = "My\nmusic"
+# command = "MPV='mpv --shuffle' sh ~/.config/fnstrip/rows/radio.sh 'My music' ~/Music"
+# status = "grep -qsx 'My music' $XDG_RUNTIME_DIR/fnstrip-radio"
+#
+# Other addresses. All played in December 2026, but stations do move, and some only play in some
+# countries. If one stops, look for "stream" or "listen" on its website.
+#
+#   News       NPR (US)               https://npr-ice.streamguys1.com/live.mp3
+#              Deutschlandfunk        https://st01.sslstream.dlf.de/dlf/01/128/mp3/stream.mp3
+#   Jazz       WBGO                   https://ais-sa8.cdnstream1.com/3629_128.mp3
+#              Radio Swiss Jazz       https://stream.srg-ssr.ch/m/rsj/mp3_128
+#   Classical  Radio Swiss Classic    https://stream.srg-ssr.ch/m/rsc_de/mp3_128
+#              France Musique         https://icecast.radiofrance.fr/francemusique-midfi.mp3
+#   A mix      FIP                    https://icecast.radiofrance.fr/fip-midfi.mp3
+#
+# Not every station sends its songs: NPR, FIP and France Musique show just their name. A few send
+# them the other way round, so the artist is on top (WBGO).
+#
+# ---- The bar's main play button ------------------------------------------------------------
+#
+# Previous, play and next on the main bar don't come from this file. They work with any player that
+# announces itself to the desktop, which is called MPRIS. Plex does (tried); Spotify, VLC and most
+# browsers should too. While one plays, the play button is green, with a spectrum of the sound.
+#
+# mpv doesn't announce itself, so by default the radio only shows in this row. Its add-on changes
+# that (tried on Omarchy). Install it, then stop the station and start it again:
+#
+#   Arch, Omarchy       sudo pacman -S mpv-mpris
+#   Debian, Ubuntu      sudo apt install mpv-mpris
+#   Fedora              sudo dnf install mpv-mpris
+#   openSUSE            sudo zypper install mpv-mpris
+#
+# Good to know:
+#   - With several players open, those buttons control the first one that the system lists, which
+#     may not be the one you hear. Close the others, or use a button here, which only acts on the
+#     radio.
+#   - `busctl --user list | grep mpris` lists the players that announce themselves.
+#   - A station has no tracks, so previous and next do nothing.
+#   - Paused from the main bar, a station stays lit here: it's paused, not stopped.
+#
+# ---- Other distributions and players -------------------------------------------------------
+#
+# Only tried on Omarchy, but nothing here is Omarchy's own: it takes mpv and systemd, which runs the
+# radio, so it goes on when fnstrip restarts. Packages are called mpv everywhere above.
+#
+#   mpv from Flatpak    put MPV='flatpak run io.mpv.Mpv' in front of `sh` in each command, as in
+#                       "My music" above (not tried)
+#   another player      radio.sh reads the songs from what mpv prints, so with another player, give
+#                       it a script of its own; any that prints title= and artist= lines will do
+#   any player at all   02-music.toml controls whatever is playing, with playerctl

@@ -17,7 +17,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::brightness::{self, Light};
-use crate::config::{self, Config, ConfigError};
+use crate::config::{self, Config, ConfigError, CustomSource, FileProblem};
+use crate::custom;
 use crate::desktop_provider::{
     self, DesktopCapabilities, PROVIDER_ENVIRONMENT, resolve_provider_path,
 };
@@ -497,6 +498,7 @@ fn describe_system() -> Vec<Finding> {
         desktop().map(|desktop| format!("{desktop} desktop")),
     ];
     vec![
+        check_build(),
         mac,
         good(format!(
             "system: {}",
@@ -504,6 +506,27 @@ fn describe_system() -> Vec<Finding> {
         )),
         check_t1bridge_version(t1bridge_version(Path::new("/usr/src"))),
     ]
+}
+
+/// Whether this fnstrip is built from a release's source as published, or from changed
+/// source (see `build.rs`): a report from a patched build should say so.
+fn check_build() -> Finding {
+    build_finding(crate::RELEASE_SOURCE, crate::VERSION, crate::SOURCE)
+}
+
+fn build_finding(release: bool, version: &str, source: &str) -> Finding {
+    if release {
+        good(format!(
+            "fnstrip {version}, built from its release's source ({source})"
+        ))
+    } else {
+        note(format!(
+            "fnstrip {version}+modified.{source}: built from changed source, not {version}'s \
+             release (a patched release, or a build between releases). If you didn't build it \
+             yourself, ask whoever changed it first, or say what was changed when you report \
+             a problem"
+        ))
+    }
 }
 
 /// The distribution and its version, from `/etc/os-release`.
@@ -708,7 +731,7 @@ fn check_renderer_link(machine: &Machine) -> Finding {
             return finding.offer(
                 format!(
                     "Install this fnstrip ({}) as {}, replacing it?",
-                    env!("CARGO_PKG_VERSION"),
+                    crate::BUILD,
                     target.display()
                 ),
                 vec![Step::InstallSelf { to: target }],
@@ -758,11 +781,16 @@ fn check_running(machine: &mut Machine) -> Option<Finding> {
             .and_then(|link| fs::canonicalize(link).ok())
             .is_some_and(|target| is_fnstrip(&target, machine.this.as_deref()));
         return Some(if set {
+            // `run` then prints the restart, or offers it.
+            machine.needs_restart = true;
             problem(
-                "fnstrip is set as the renderer but isn't running: T1Bridge fell back to its \
-                 built-in bar (or the service needs a restart)",
+                "fnstrip is set as the renderer but isn't running: it stopped, or was set up \
+                 after the service started. T1Bridge starts a renderer once, then shows its \
+                 built-in bar until the service restarts",
             )
-            .tell(format!("journalctl --user -u {SERVICE} -b | grep fnstrip"))
+            .tell(format!(
+                "to see why it stopped: journalctl --user -u {SERVICE} -b | grep fnstrip"
+            ))
         } else {
             note("T1Bridge is drawing its built-in bar")
         });
@@ -812,6 +840,7 @@ fn children(pid: u32) -> Vec<u32> {
 /// The config: where it is, what's wrong in it, and the buttons it makes.
 fn check_config(machine: &Machine, given: Option<&Path>) -> (Vec<Finding>, Config) {
     let path = given.map(Path::to_owned).or_else(config::config_path);
+    let own = given.is_none();
     let Some(path) = path else {
         return (
             vec![note("no HOME: using the built-in default config")],
@@ -843,7 +872,10 @@ fn check_config(machine: &Machine, given: Option<&Path>) -> (Vec<Finding>, Confi
                     path.display()
                 ))
             };
-            return (vec![finding], Config::default_config());
+            let (config, problems) = Config::read();
+            let mut findings = vec![finding];
+            findings.extend(check_rows(&config, &problems));
+            return (findings, config);
         }
         Err(error) => {
             return (
@@ -870,7 +902,47 @@ fn check_config(machine: &Machine, given: Option<&Path>) -> (Vec<Finding>, Confi
             .iter()
             .map(|ConfigError { line, message }| problem(format!("line {line}: {message}"))),
     );
+    if !own {
+        return (findings, config);
+    }
+    let (config, problems) = Config::read();
+    let known = problems.iter().filter(|known| {
+        // The lines above, but not a button that opens no row.
+        known.path != path || !known.message.starts_with("line ")
+    });
+    let known: Vec<FileProblem> = known.cloned().collect();
+    findings.extend(check_rows(&config, &known));
     (findings, config)
+}
+
+/// The rows beside the config, in order, and what's wrong in them.
+fn check_rows(config: &Config, problems: &[FileProblem]) -> Vec<Finding> {
+    let mut findings: Vec<Finding> = config
+        .rows
+        .iter()
+        .map(|row| {
+            let (kind, names): (&str, Vec<&str>) = if row.settings.menu {
+                let opens = row.extras.iter().filter_map(|extra| extra.opens.as_deref());
+                ("menu of ", opens.collect())
+            } else {
+                (
+                    "",
+                    row.extras.iter().map(|extra| name(extra.icon)).collect(),
+                )
+            };
+            good(format!(
+                "{}: {kind}{}",
+                row.file.display(),
+                names.join(", ")
+            ))
+        })
+        .collect();
+    findings.extend(
+        problems
+            .iter()
+            .map(|FileProblem { path, message }| problem(format!("{}: {message}", path.display()))),
+    );
+    findings
 }
 
 fn summary(config: &Config) -> String {
@@ -1052,6 +1124,18 @@ fn tested_provider(
             finding
         };
     }
+    // An older copy of ours (or a changed one: a merged-in `retry` is found too).
+    if ours && fs::read_to_string(path).is_ok_and(|text| !text.contains("fnstrip-retry")) {
+        return note(format!(
+            "{shown} works, but it's an older version: it doesn't start fnstrip again if it \
+             stops"
+        ))
+        .tell(format!(
+            "to update it (if you changed it, merge your changes): mv '{0}' '{0}.old', then run \
+             fnstrip again",
+            path.display()
+        ));
+    }
     // No media is normal: most providers offer it only while a player runs.
     let media = if capabilities.contains(DesktopCapabilities::MEDIA) {
         "volume and media work"
@@ -1155,7 +1239,11 @@ fn missing_provider(machine: &mut Machine) -> Finding {
 }
 
 fn check_extras(machine: &mut Machine, config: &Config) -> Vec<Finding> {
-    let icons: Vec<ExtraIcon> = config.extras.iter().map(|extra| extra.icon).collect();
+    let icons: Vec<ExtraIcon> = config
+        .all_rows()
+        .flat_map(|(_, extras)| extras)
+        .map(|extra| extra.icon)
+        .collect();
     if icons.is_empty() {
         return vec![note("no extras buttons in the config")];
     }
@@ -1206,8 +1294,9 @@ fn check_extras(machine: &mut Machine, config: &Config) -> Vec<Finding> {
                 Some(name) => good(format!("battery: {name}")),
                 None => note("battery: none found in /sys/class/power_supply"),
             },
-            // Your own commands; the kernel's counters.
-            ExtraIcon::Vpn
+            // Your own commands; the kernel's counters. Custom buttons: `check_custom`.
+            ExtraIcon::Custom
+            | ExtraIcon::Vpn
             | ExtraIcon::Cpu
             | ExtraIcon::Memory
             | ExtraIcon::Disk
@@ -1216,6 +1305,96 @@ fn check_extras(machine: &mut Machine, config: &Config) -> Vec<Finding> {
         findings.push(found);
     }
     findings
+}
+
+/// How many of a source's names a finding lists.
+const MAX_NAMES: usize = 40;
+
+/// Each custom button: what it shows now, from one read of its source. Its command runs
+/// only if it's your `own` config: one given to `--check` may be one you haven't read yet.
+fn check_custom(machine: &Machine, config: &Config, own: bool) -> Vec<Finding> {
+    config
+        .all_rows()
+        .flat_map(|(row, extras)| {
+            (1..)
+                .zip(extras)
+                .map(move |(number, extra)| (row, number, extra))
+        })
+        .filter_map(|(row, number, extra): (&str, u32, &config::ExtraConfig)| {
+            let button = extra.custom.as_ref()?;
+            let shown = if row == config::MAIN_ROW {
+                format!("custom (button {number})")
+            } else {
+                format!("custom (row {row}, button {number})")
+            };
+            let fixed = button.image.as_deref().filter(|image| !image.contains('{'));
+            if let Some(Err(error)) = fixed.map(crate::picture::load) {
+                return Some(problem(format!("{shown}: {error}")));
+            }
+            match &button.source {
+                // Fixed text: nothing to check.
+                CustomSource::None => return None,
+                CustomSource::Command(_) if !own => {
+                    return Some(note(format!(
+                        "{shown}: its source_command wasn't run, as this isn't your own config"
+                    )));
+                }
+                CustomSource::File(path) if !custom::expand_path(path).exists() => {
+                    return Some(note(format!(
+                        "{shown}: {} doesn't exist (yet?): it shows dashes until something \
+                         writes it",
+                        custom::expand_path(path).display()
+                    )));
+                }
+                _ => {}
+            }
+            let reading = custom::read(&button.source, Some(&machine.search));
+            let stale = reading.is_stale(button.stale);
+            let data = match reading.data {
+                Ok(data) => data,
+                Err(error) => {
+                    return Some(problem(format!("{shown}: can't read its values: {error}")));
+                }
+            };
+            let mut missing = Vec::new();
+            let face = custom::Face::new(button, &data, stale, custom::now(), &mut missing);
+            if let Some(image) = button.image.as_deref().filter(|image| image.contains('{')) {
+                let mut unknown = Vec::new();
+                let image = custom::fill(image, &data, custom::now(), &mut unknown);
+                if unknown.is_empty()
+                    && !image.trim().is_empty()
+                    && let Err(error) = crate::picture::load(&image)
+                {
+                    return Some(problem(format!("{shown}: {error}")));
+                }
+                missing.append(&mut unknown);
+            }
+            let mut text = format!("{shown}: \"{}\"", face.describe());
+            if stale {
+                text.push_str(", in grey, as its file is older than `stale`");
+            }
+            Some(if missing.is_empty() {
+                good(text)
+            } else {
+                // What it could use instead, for a misspelled name.
+                let names: Vec<&str> = data.keys().map(String::as_str).collect();
+                let (listed, more) = names.split_at(names.len().min(MAX_NAMES));
+                let more = match more.len() {
+                    0 => String::new(),
+                    count => format!(" and {count} more"),
+                };
+                note(format!(
+                    "{text}; its source has no usable {} now",
+                    missing.join(", ")
+                ))
+                .tell(if names.is_empty() {
+                    "it gives no values at all".to_owned()
+                } else {
+                    format!("it has: {}{more}", listed.join(", "))
+                })
+            })
+        })
+        .collect()
 }
 
 // ---- Running it ------------------------------------------------------------------------------
@@ -1248,9 +1427,14 @@ pub fn run(mode: Mode, given: Option<&Path>) -> bool {
         title: "Controls row",
         findings: check_controls(&mut machine),
     });
+    let mut extras = check_extras(&mut machine, &config);
+    if mode != Mode::Startup {
+        // The renderer reads them itself, and logs what it can't.
+        extras.extend(check_custom(&machine, &config, given.is_none()));
+    }
     sections.push(Section {
         title: "Extras row",
-        findings: check_extras(&mut machine, &config),
+        findings: extras,
     });
     if !machine.missing.is_empty() {
         let command = machine.distro.install_command(&machine.missing);
@@ -1369,7 +1553,7 @@ fn print(sections: &[Section], mode: Mode) {
             "1",
             &format!(
                 "fnstrip {} (for T1Bridge {}): checking this machine",
-                env!("CARGO_PKG_VERSION"),
+                crate::BUILD,
                 crate::T1BRIDGE
             )
         )
@@ -1703,6 +1887,26 @@ mod tests {
     }
 
     #[test]
+    fn a_modified_build_is_named_as_one() {
+        let release = build_finding(true, "0.6.0", "0123456789abcdef");
+        assert_eq!(release.level, Level::Good);
+        assert!(
+            release.text.contains("release's source"),
+            "{}",
+            release.text
+        );
+        let modified = build_finding(false, "0.6.0", "0123456789abcdef");
+        assert_eq!(modified.level, Level::Note);
+        assert!(
+            modified
+                .text
+                .starts_with("fnstrip 0.6.0+modified.0123456789abcdef"),
+            "{}",
+            modified.text
+        );
+    }
+
+    #[test]
     fn names_the_distro_with_its_version_once() {
         let name = |text| distro_name(text).unwrap();
         assert_eq!(
@@ -1771,14 +1975,19 @@ mod tests {
                     .map_err(|error| error.to_string()),
             )
         };
-        let volume = check("[ \"$PATH\" = /service/path ] && echo T1BRIDGE-DESKTOP 1 1 40 0");
-        let both = check("echo T1BRIDGE-DESKTOP 1 3 40 0");
+        let volume = check(
+            "# fnstrip-retry\n[ \"$PATH\" = /service/path ] && echo T1BRIDGE-DESKTOP 1 1 40 0",
+        );
+        let both = check("# fnstrip-retry\necho T1BRIDGE-DESKTOP 1 3 40 0");
+        let older = check("echo T1BRIDGE-DESKTOP 1 3 40 0");
         let silent = check("echo T1BRIDGE-DESKTOP 1 2 - -");
         let broken = check("exit 1");
         fs::remove_dir_all(&directory).unwrap();
         assert_eq!(volume.level, Level::Good, "{volume:?}");
         assert!(volume.text.contains("no media player"), "{volume:?}");
         assert!(both.text.contains("volume and media work"), "{both:?}");
+        assert_eq!(older.level, Level::Note);
+        assert!(older.text.contains("older version"), "{older:?}");
         assert_eq!(silent.level, Level::Problem);
         assert!(
             silent.text.contains("can't control the volume"),
@@ -1786,6 +1995,93 @@ mod tests {
         );
         assert_eq!(broken.level, Level::Problem);
         assert!(broken.text.contains("doesn't work"), "{broken:?}");
+    }
+
+    /// Runs fnstrip's provider with stand-ins for the programs it calls.
+    #[test]
+    fn the_provider_starts_a_stopped_fnstrip_again_three_times() {
+        let directory = env::temp_dir().join(format!("fnstrip-retry-{}", std::process::id()));
+        let bin = directory.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let log = directory.join("log");
+        for (name, script) in [
+            ("systemctl", "cat \"$XDG_RUNTIME_DIR/state\""),
+            ("systemd-run", "echo \"run $*\" >> \"$XDG_RUNTIME_DIR/log\""),
+            (
+                "notify-send",
+                "echo \"notify $*\" >> \"$XDG_RUNTIME_DIR/log\"",
+            ),
+        ] {
+            let path = bin.join(name);
+            fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let mut path = bin.into_os_string();
+        path.push(":");
+        path.push(env::var_os("PATH").unwrap());
+        let fall_back = |state: &str, reason: &str| {
+            fs::write(directory.join("state"), state).unwrap();
+            let _ = fs::remove_file(&log);
+            let status = Command::new("sh")
+                .args(["-c", PROVIDER_SCRIPT, "provider", "v1"])
+                .args(["notify-renderer-fallback", reason])
+                .env("PATH", &path)
+                .env("XDG_RUNTIME_DIR", &directory)
+                .status()
+                .unwrap();
+            assert!(status.success(), "{state} {reason}: {status}");
+            fs::read_to_string(&log).unwrap()
+        };
+        let stopping = fall_back("deactivating", "selection-exited");
+        let unavailable = fall_back("active", "selection-unavailable");
+        let tries: Vec<String> = (0..4)
+            .map(|_| fall_back("active", "selection-exited"))
+            .collect();
+        // Half an hour later.
+        fs::write(directory.join("fnstrip-retries"), "1000\n1010\n1020\n").unwrap();
+        let later = fall_back("active", "selection-exited");
+        fs::remove_dir_all(&directory).unwrap();
+        for once in tries[..3].iter().chain([&later]) {
+            assert!(
+                once.contains("try-restart t1-touchbar.service"),
+                "{tries:?}"
+            );
+            assert!(once.contains("in 10 seconds"), "{once}");
+        }
+        for never in [&tries[3], &stopping, &unavailable] {
+            assert!(!never.contains("run --user"), "{never}");
+            assert!(never.contains("notify"), "{never}");
+        }
+    }
+
+    #[test]
+    fn custom_buttons_are_checked_from_their_source() {
+        let directory = env::temp_dir().join(format!("fnstrip-check-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let file = directory.join("status");
+        fs::write(&file, "used=42\n").unwrap();
+        let machine = Machine::find(Mode::Report);
+        let check = |source: &str, own: bool| {
+            let (config, problems) = Config::parse(&format!(
+                "[[extras]]\nicon = \"cpu\"\n[[extras]]\nicon = \"custom\"\n{source}\n\
+                 label = \"disk\"\nbar1 = \"{{used}}\"\n"
+            ));
+            assert!(problems.is_empty(), "{problems:?}");
+            check_custom(&machine, &config, own).remove(0)
+        };
+        let good = check(&format!("source = \"{}\"", file.display()), false);
+        let absent = check(&format!("source = \"{}x\"", file.display()), true);
+        fs::remove_dir_all(&directory).unwrap();
+        assert_eq!(good.level, Level::Good);
+        assert!(good.text.contains("button 2): \"disk; 42%\""), "{good:?}");
+        assert_eq!(absent.level, Level::Note);
+        let not_run = check("source_command = \"exit 1\"", false);
+        assert!(not_run.text.contains("wasn't run"), "{not_run:?}");
+        let failing = check("source_command = \"exit 1\"", true);
+        assert_eq!(failing.level, Level::Problem);
+        let lacking = check("source_command = \"echo a=1\"", true);
+        assert_eq!(lacking.level, Level::Note);
+        assert!(lacking.text.contains("no usable used"), "{lacking:?}");
     }
 
     #[test]

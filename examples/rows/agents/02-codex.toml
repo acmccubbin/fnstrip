@@ -1,0 +1,54 @@
+# Codex in detail: your limits, how much you used it, and buttons to start it.
+#
+# This is for Omarchy, which collects these numbers about every 15 minutes. For other distributions,
+# see the end of 03-agents.toml. `fnstrip --check` lists every value there is, if you ask for one that
+# isn't there. Not tried: Codex wasn't signed in here.
+
+title = "Codex"
+
+[[extras]]
+# The shorter limit, then the longer one. A tap opens the usage page.
+icon = "custom"
+side = "left"
+label = "Limits"
+source = "~/.local/state/omarchy/agents/usage/codex.json"
+stale = "45m"
+bar1 = "{limits.0.percent|percent}"
+text1 = "{limits.0.resetsAt|left}"
+bar2 = "{limits.1.percent|percent}"
+text2 = "{limits.1.resetsAt|left}"
+warn = 75
+alert = 95
+command = "systemd-run --user --collect xdg-open https://chatgpt.com/codex/settings/usage"
+
+[[extras]]
+# A tap opens the Agents panel, with more.
+icon = "custom"
+side = "left"
+label = "Today"
+source = "~/.local/state/omarchy/agents/usage/codex.json"
+stale = "45m"
+text1 = "{todayPrompts} prompts"
+text2 = "{todaySessions} sessions"
+command = "omarchy-shell shell toggle omarchy.agents"
+
+[[extras]]
+icon = "custom"
+side = "left"
+label = "In all"
+source = "~/.local/state/omarchy/agents/usage/codex.json"
+stale = "45m"
+text1 = "{totalPrompts} prompts"
+text2 = "{totalSessions} sessions"
+command = "omarchy-shell shell toggle omarchy.agents"
+
+[[extras]]
+icon = "custom"
+label = "New\nsession"
+command = "systemd-run --user --collect omarchy-agent --agent codex"
+
+[[extras]]
+# On from where you were last.
+icon = "custom"
+label = "Continue"
+command = "systemd-run --user --collect omarchy-agent --agent codex --continue"

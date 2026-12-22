@@ -1,0 +1,130 @@
+# Meetings: your mic, your camera with its picture, do not disturb, keeping the screen awake, and a
+# timer. These work beside any meeting app: they act on your computer, not on the app.
+#
+# Put timer.sh in the same folder as this file.
+
+title = "Meetings"
+
+[[extras]]
+# Lit, with a spectrum of your voice, while the mic is live. This mutes it for every app, on any
+# desktop with PipeWire, as most have now.
+icon = "mic"
+command = "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"
+status = "! wpctl get-volume @DEFAULT_AUDIO_SOURCE@ | grep -q MUTED"
+#
+# To have it on, or muted, each time you log in, one of these:
+# at_login = "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 0; wpctl get-volume @DEFAULT_AUDIO_SOURCE@ | grep -qx 'Volume: [0-9.]*'"
+# at_login = "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 1; wpctl get-volume @DEFAULT_AUDIO_SOURCE@ | grep -q MUTED"
+#
+# PulseAudio:
+# command = "pactl set-source-mute @DEFAULT_SOURCE@ toggle"
+# status = "pactl get-source-mute @DEFAULT_SOURCE@ | grep -q no"
+
+[[extras]]
+# Your camera. It turns on and off with the app that uses it, and the button shows you what others
+# see, mirrored. A tap during a call blocks it, and another allows it again. Set up the camera
+# first: contrib/t1-webcam in fnstrip's repository.
+icon = "camera"
+command = "webcam toggle"
+status = "systemctl --user --quiet is-active t1-webcam.service"
+
+[[extras]]
+# Do not disturb. This is for Omarchy; for another desktop, put its two lines in place of these.
+icon = "custom"
+side = "left"
+label = "Do not\ndisturb"
+command = "omarchy-toggle-notification-silencing"
+status = "test $(omarchy-shell notifications isDnd) = on"
+#
+# GNOME (Ubuntu, Fedora, Debian):
+# command = "gsettings set org.gnome.desktop.notifications show-banners $(test $(gsettings get org.gnome.desktop.notifications show-banners) = true && echo false || echo true)"
+# status = "test $(gsettings get org.gnome.desktop.notifications show-banners) = false"
+#
+# KDE Plasma (Kubuntu, Fedora KDE):
+# command = "systemctl --user stop fnstrip-quiet || systemd-run --user --collect --unit=fnstrip-quiet kde-inhibit --notifications sleep infinity"
+# status = "systemctl --user --quiet is-active fnstrip-quiet"
+#
+# Cinnamon (Linux Mint):
+# command = "gsettings set org.cinnamon.desktop.notifications display-notifications $(test $(gsettings get org.cinnamon.desktop.notifications display-notifications) = true && echo false || echo true)"
+# status = "test $(gsettings get org.cinnamon.desktop.notifications display-notifications) = false"
+#
+# MATE:
+# command = "gsettings set org.mate.NotificationDaemon do-not-disturb $(test $(gsettings get org.mate.NotificationDaemon do-not-disturb) = true && echo false || echo true)"
+# status = "test $(gsettings get org.mate.NotificationDaemon do-not-disturb) = true"
+#
+# Xfce (Xubuntu):
+# command = "xfconf-query -c xfce4-notifyd -p /do-not-disturb -n -t bool -T"
+# status = "test $(xfconf-query -c xfce4-notifyd -p /do-not-disturb) = true"
+#
+# Hyprland, Sway and others, with SwayNC:
+# command = "swaync-client -d"
+# status = "test $(swaync-client -D) = true"
+#
+# ... with mako, and [mode=do-not-disturb] with invisible=1 in its config:
+# command = "makoctl mode -t do-not-disturb"
+# status = "makoctl mode | grep -q do-not-disturb"
+#
+# ... with dunst:
+# command = "dunstctl set-paused toggle"
+# status = "test $(dunstctl is-paused) = true"
+
+[[extras]]
+# Keeps the screen on and unlocked. This is Omarchy's Stay Awake (the cup in its bar), which
+# lasts until you turn it off; the others below also end when you log out.
+icon = "custom"
+side = "left"
+label = "Keep\nawake"
+command = "omarchy-toggle-idle"
+status = "test -e ~/.local/state/omarchy/indicators/stay-awake"
+#
+# GNOME (Ubuntu, Fedora, Debian):
+# command = "systemctl --user stop fnstrip-awake || systemd-run --user --collect --unit=fnstrip-awake gnome-session-inhibit --inhibit idle:suspend sleep infinity"
+# status = "systemctl --user --quiet is-active fnstrip-awake"
+#
+# KDE Plasma (Kubuntu, Fedora KDE):
+# command = "systemctl --user stop fnstrip-awake || systemd-run --user --collect --unit=fnstrip-awake kde-inhibit --power --screenSaver sleep infinity"
+# status = "systemctl --user --quiet is-active fnstrip-awake"
+#
+# Cinnamon (Linux Mint):
+# command = "systemctl --user stop fnstrip-awake || systemd-run --user --collect --unit=fnstrip-awake cinnamon-session-inhibit --inhibit idle:suspend sleep infinity"
+# status = "systemctl --user --quiet is-active fnstrip-awake"
+#
+# MATE:
+# command = "systemctl --user stop fnstrip-awake || systemd-run --user --collect --unit=fnstrip-awake mate-session-inhibit --inhibit idle:suspend sleep infinity"
+# status = "systemctl --user --quiet is-active fnstrip-awake"
+#
+# Hyprland with hypridle:
+# command = "systemctl --user stop fnstrip-awake || systemd-run --user --collect --unit=fnstrip-awake systemd-inhibit --what=idle sleep infinity"
+# status = "systemctl --user --quiet is-active fnstrip-awake"
+
+[[extras]]
+# A tap on the timer starts it, pauses it and goes on again; it's lit while it runs. Reset clears it.
+# The - and + buttons take time off or add some: of the time left once it has started, or else of
+# its length, which it remembers (Reset on a clear timer goes back to the first length). For steps
+# of 1 minute, say, change each 5 to 1, in the label and at the end of the command.
+#
+# It begins at 30 minutes; for another length, change the 30 in all four buttons.
+icon = "custom"
+label = "-5 min"
+command = "sh ~/.config/fnstrip/rows/timer.sh meeting 30 add -5"
+
+[[extras]]
+icon = "custom"
+label = "{icon}\nTimer"
+source_command = "sh ~/.config/fnstrip/rows/timer.sh meeting 30"
+bar1 = "{used}"
+text1 = "{left}"
+command = "sh ~/.config/fnstrip/rows/timer.sh meeting 30 play 'Time is up'"
+status = "test -e $XDG_RUNTIME_DIR/fnstrip-timer-meeting"
+warn = 80
+alert = 95
+
+[[extras]]
+icon = "custom"
+label = "+5 min"
+command = "sh ~/.config/fnstrip/rows/timer.sh meeting 30 add 5"
+
+[[extras]]
+icon = "custom"
+label = "Reset\ntimer"
+command = "sh ~/.config/fnstrip/rows/timer.sh meeting 30 reset"

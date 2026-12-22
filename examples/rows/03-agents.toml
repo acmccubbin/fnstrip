@@ -1,0 +1,155 @@
+# AI agents: how much of each one's limits is used, and when they reset. A tap shows that agent's
+# own row, from the agents folder.
+#
+# This is an example to build on. Any value an agent gives can go in a label, bar or text, and
+# `fnstrip --check` lists them if you ask for one that isn't there. More agents, and what to use
+# on other distributions, are at the end of this file.
+#
+# This is for Omarchy, which collects the usage of over 20 agents for its own Agents panel, about
+# every 15 minutes. These buttons only read those files: fnstrip has no logins and asks no server.
+# Tried with Claude Code and Antigravity; Codex wasn't signed in, so its button stayed empty.
+
+title = "AI agents"
+
+[[extras]]
+# The 5-hour limit, then the weekly one.
+icon = "custom"
+side = "left"
+label = "Claude"
+source = "~/.local/state/omarchy/agents/usage/claude.json"
+bar1 = "{limits.0.percent|percent}"
+text1 = "{limits.0.resetsAt|left}"
+bar2 = "{limits.1.percent|percent}"
+text2 = "{limits.1.resetsAt|left}"
+warn = 75
+alert = 95
+stale = "45m"
+opens = "agents/claude"
+
+[[extras]]
+icon = "custom"
+side = "left"
+label = "Codex"
+source = "~/.local/state/omarchy/agents/usage/codex.json"
+bar1 = "{limits.0.percent|percent}"
+text1 = "{limits.0.resetsAt|left}"
+bar2 = "{limits.1.percent|percent}"
+text2 = "{limits.1.resetsAt|left}"
+warn = 75
+alert = 95
+stale = "45m"
+opens = "agents/codex"
+
+[[extras]]
+# Only a weekly limit.
+icon = "custom"
+side = "left"
+label = "Anti-\ngravity"
+source = "~/.local/state/omarchy/agents/usage/agy.json"
+bar1 = "{limits.0.percent|percent}"
+text1 = "{limits.0.resetsAt|left}"
+warn = 75
+alert = 95
+stale = "45m"
+opens = "agents/antigravity"
+
+[[extras]]
+# Your default agent, in a new terminal.
+icon = "custom"
+label = "New\nagent"
+command = "systemd-run --user --collect omarchy-agent"
+
+[[extras]]
+# Omarchy's Agents panel, with all of them.
+icon = "custom"
+label = "Agents\npanel"
+command = "omarchy-shell shell toggle omarchy.agents"
+
+# ---- More agents ---------------------------------------------------------------------------
+#
+# There's room for five more here (a row holds 10). For another agent on Omarchy, use this one, and
+# change the label and the file's name. `ls ~/.local/state/omarchy/agents/usage` lists them, such as
+# cursor, opencode, grok, kimi, qwen, ollama and openrouter. A tap opens the Agents panel; for a row
+# of its own, copy agents/02-codex.toml, and use opens = "agents/NAME" in place of the command.
+#
+# [[extras]]
+# icon = "custom"
+# side = "left"
+# label = "Copilot"
+# source = "~/.local/state/omarchy/agents/usage/copilot.json"
+# bar1 = "{limits.0.percent|percent}"
+# text1 = "{limits.0.resetsAt|left}"
+# bar2 = "{limits.1.percent|percent}"
+# text2 = "{limits.1.resetsAt|left}"
+# warn = 75
+# alert = 95
+# stale = "45m"
+# command = "omarchy-shell shell toggle omarchy.agents"
+#
+# ---- Other distributions -------------------------------------------------------------------
+#
+# Without Omarchy, these read what the tools themselves leave on your computer. Put them in place of
+# the buttons above, and leave out the two that open Omarchy's own things. Tried with Claude Code.
+#
+# [[extras]]
+# # Claude Code: the 5-hour limit, then the weekly one (it gives them on its subscription plans).
+# # It hands them to its status line command, which has to keep a copy. In ~/.claude/settings.json:
+# #   "statusLine": {
+# #     "type": "command",
+# #     "command": "tee \"$XDG_RUNTIME_DIR/claude-status.json\" >/dev/null; echo Claude",
+# #     "refreshInterval": 60
+# #   }
+# # If you have a status line script already, start it with
+# #   input=$(tee "$XDG_RUNTIME_DIR/claude-status.json")
+# # and use $input from there.
+# icon = "custom"
+# source = "$XDG_RUNTIME_DIR/claude-status.json"
+# label = "{model.display_name}"
+# bar1 = "{rate_limits.five_hour.used_percentage}"
+# text1 = "{rate_limits.five_hour.resets_at|left}"
+# bar2 = "{rate_limits.seven_day.used_percentage}"
+# text2 = "{rate_limits.seven_day.resets_at|left}"
+# warn = 75
+# alert = 95
+# stale = "15m"
+# opens = "agents/claude"
+#
+# [[extras]]
+# # Codex: its shorter limit, then the longer one, from the newest session's log. Nothing to
+# # set up, but it's only as new as your last Codex message. The log's format isn't a promise:
+# # a new version of Codex may change it.
+# icon = "custom"
+# source_command = "f=$(ls -t ~/.codex/sessions/*/*/*/*.jsonl 2>/dev/null | head -n 1); tac \"$f\" | grep -m 1 '\"rate_limits\":{' || echo"
+# every = "30s"
+# label = "Codex"
+# opens = "agents/codex"
+# bar1 = "{payload.rate_limits.primary.used_percent}"
+# text1 = "{payload.rate_limits.primary.resets_at|left}"
+# bar2 = "{payload.rate_limits.secondary.used_percent}"
+# text2 = "{payload.rate_limits.secondary.resets_at|left}"
+# warn = 75
+# alert = 95
+#
+# [[extras]]
+# # Antigravity: this conversation's context, then the weekly quota (it reports what's left, so
+# # `invert` turns that into what's used). In ~/.gemini/antigravity-cli/settings.json:
+# #   "statusLine": {
+# #     "type": "command",
+# #     "command": "tee \"$XDG_RUNTIME_DIR/antigravity-status.json\" >/dev/null",
+# #     "stack_with_default": true
+# #   }
+# # Your plan's quota may have another name than gemini-weekly: `fnstrip --check` lists them.
+# icon = "custom"
+# source = "$XDG_RUNTIME_DIR/antigravity-status.json"
+# label = "Anti-\ngravity"
+# opens = "agents/antigravity"
+# bar1 = "{context_window.used_percentage}"
+# text1 = "ctx"
+# bar2 = "{quota.gemini-weekly.remaining_fraction|percent|invert}"
+# text2 = "{quota.gemini-weekly.reset_time|left}"
+# warn = 75
+# alert = 95
+# stale = "15m"
+#
+# Another agent? If it has a status line command, or anything else that prints JSON or name=value
+# lines, copy a button and change the names.

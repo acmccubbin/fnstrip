@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 pub(crate) use crate::spectrum::{AudioSource, FFT_SIZE};
 
@@ -28,6 +28,9 @@ pub(crate) const CAMERA_DEVICE: &str = "/dev/v4l/by-id/usb-Apple_Inc._iBridge-vi
 const CAMERA_LOOPBACK: &str = "/dev/video10";
 /// In `$XDG_RUNTIME_DIR`: see [`CameraPreview`].
 const CAMERA_PREVIEW: &str = "t1-webcam-preview.bgr0";
+/// A preview older than this isn't live: the camera has stalled (it's rewritten ~12 times a
+/// second).
+const PREVIEW_STALE: Duration = Duration::from_secs(2);
 
 /// `pw-record` (mono f32 at 48 kHz) into a rolling window of the latest `FFT_SIZE`
 /// samples. Only alive while something shows it.
@@ -230,7 +233,9 @@ impl CameraPreview {
         }
     }
 
-    /// Re-reads the file when it has changed; keeps it only if it is `bytes` long.
+    /// Re-reads the file when it has changed; keeps it only if it is `bytes` long. Drops a
+    /// picture that has stopped changing, so a stalled camera shows its icon, not a still
+    /// that looks live.
     pub(crate) fn refresh(&mut self, bytes: usize) {
         let Some(path) = &self.path else {
             return;
@@ -238,7 +243,16 @@ impl CameraPreview {
         let modified = fs::metadata(path)
             .and_then(|metadata| metadata.modified())
             .ok();
-        if modified.is_none() || modified == self.modified {
+        // A time in the future is a changed clock, not an old picture.
+        let live = modified.is_some_and(|modified| {
+            modified.elapsed().is_ok_and(|age| age < PREVIEW_STALE) || modified > SystemTime::now()
+        });
+        if !live {
+            self.frame.clear();
+            self.modified = None;
+            return;
+        }
+        if modified == self.modified {
             return;
         }
         self.modified = modified;
@@ -254,6 +268,35 @@ impl CameraPreview {
 mod tests {
     use super::*;
     use crate::spectrum::{SAMPLE_RATE, Spectrum};
+
+    #[test]
+    fn a_camera_picture_that_stops_changing_is_dropped() {
+        let path = std::env::temp_dir().join(format!("fnstrip-preview-{}", std::process::id()));
+        let mut preview = CameraPreview {
+            path: Some(path.clone()),
+            modified: None,
+            frame: Vec::new(),
+        };
+        let write = |age: Duration, picture: &[u8]| {
+            fs::write(&path, picture).unwrap();
+            let file = fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(SystemTime::now() - age).unwrap();
+        };
+        write(Duration::ZERO, &[1; 8]);
+        preview.refresh(8);
+        assert_eq!(preview.frame, [1; 8]);
+        // Stalled.
+        write(Duration::from_secs(5), &[1; 8]);
+        preview.refresh(8);
+        assert!(preview.frame.is_empty());
+        // Going again, then turned off.
+        write(Duration::ZERO, &[2; 8]);
+        preview.refresh(8);
+        assert_eq!(preview.frame, [2; 8]);
+        fs::remove_file(&path).unwrap();
+        preview.refresh(8);
+        assert!(preview.frame.is_empty());
+    }
 
     #[test]
     fn fft_finds_a_pure_tone() {

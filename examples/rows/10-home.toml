@@ -1,0 +1,162 @@
+# Home: lights, plugs, scenes, heating and sensors, through Home Assistant.
+#
+# This needs a Home Assistant of your own (home-assistant.io), and curl and jq. It works the same on
+# every distribution and desktop.
+#
+# ---- Set it up -----------------------------------------------------------------------------
+#
+# 1. Put home.sh in the same folder as this file.
+#
+# 2. Make a token, which is a password for this one use. In Home Assistant, in your browser: your name
+#    at the bottom left, Security, Long-lived access tokens, Create token. It's shown only once.
+#
+# 3. Put it in ~/.config/fnstrip/home.conf, with the address you open Home Assistant at:
+#
+#      address=http://homeassistant.local:8123
+#      token=THE-LONG-TOKEN
+#
+#    and make that file yours alone, since the token opens your whole Home Assistant:
+#
+#      chmod 600 ~/.config/fnstrip/home.conf
+#
+# 4. Try it, in a terminal. This says what's wrong, if anything is:
+#
+#      sh ~/.config/fnstrip/rows/home.sh check
+#
+# 5. List what you have, and put your own names in the buttons below, in place of light.living_room
+#    and the others, which are made up:
+#
+#      sh ~/.config/fnstrip/rows/home.sh list
+#      sh ~/.config/fnstrip/rows/home.sh list light
+#
+# Try a button in the terminal too: sh ~/.config/fnstrip/rows/home.sh toggle light.YOURS
+#
+# A button says "Not set up" until step 3, and stays empty while its name is wrong. To stop using it,
+# delete the token on the same page in Home Assistant.
+#
+# Tested with a stand-in that answers as Home Assistant's documentation says, not yet with a real one.
+
+title = "Home"
+
+[[extras]]
+# A light: green while it's on, with a bar for how bright it is. A tap turns it on or off.
+icon = "custom"
+side = "left"
+label = "Living\nroom"
+source_command = "sh ~/.config/fnstrip/rows/home.sh show light.living_room"
+every = "5s"
+bar1 = "{brightness}"
+text2 = "{state}"
+status = "sh ~/.config/fnstrip/rows/home.sh is light.living_room"
+command = "sh ~/.config/fnstrip/rows/home.sh toggle light.living_room"
+
+[[extras]]
+# A switch or a smart plug works the same way, and so does a fan.
+icon = "custom"
+side = "left"
+label = "Coffee"
+source_command = "sh ~/.config/fnstrip/rows/home.sh show switch.coffee_machine"
+every = "5s"
+text1 = "{state}"
+status = "sh ~/.config/fnstrip/rows/home.sh is switch.coffee_machine"
+command = "sh ~/.config/fnstrip/rows/home.sh toggle switch.coffee_machine"
+
+[[extras]]
+# A light, brighter and darker.
+icon = "custom"
+side = "left"
+label = "Brighter"
+command = "sh ~/.config/fnstrip/rows/home.sh dim light.living_room +20"
+
+[[extras]]
+icon = "custom"
+side = "left"
+label = "Darker"
+command = "sh ~/.config/fnstrip/rows/home.sh dim light.living_room -20"
+
+[[extras]]
+# A scene that you made in Home Assistant. A script (script.good_night) works too.
+icon = "custom"
+side = "left"
+label = "Movie"
+command = "sh ~/.config/fnstrip/rows/home.sh on scene.movie"
+
+[[extras]]
+# Every light in the house.
+icon = "custom"
+side = "left"
+label = "All off"
+command = "sh ~/.config/fnstrip/rows/home.sh off all"
+
+[[extras]]
+# The temperature now, and what the heating is set to. A tap makes it half a degree warmer.
+icon = "custom"
+label = "Heating"
+source_command = "sh ~/.config/fnstrip/rows/home.sh show climate.living_room"
+every = "30s"
+text1 = "{now}°"
+text2 = "set {set}°"
+command = "sh ~/.config/fnstrip/rows/home.sh warmer climate.living_room 0.5"
+
+[[extras]]
+# Any sensor: temperature, humidity, power, a washing machine. A tap opens Home Assistant.
+icon = "custom"
+label = "Outside"
+source_command = "sh ~/.config/fnstrip/rows/home.sh show sensor.outdoor_temperature"
+every = "1m"
+text1 = "{state} {unit}"
+command = "sh ~/.config/fnstrip/rows/home.sh open"
+
+[[extras]]
+# Green while it's locked. A tap locks it, and never unlocks it: a stray touch shouldn't open your door.
+icon = "custom"
+label = "Front\ndoor"
+source_command = "sh ~/.config/fnstrip/rows/home.sh show lock.front_door"
+every = "10s"
+text1 = "{state}"
+status = "sh ~/.config/fnstrip/rows/home.sh is lock.front_door locked"
+command = "sh ~/.config/fnstrip/rows/home.sh call lock/lock '{\"entity_id\": \"lock.front_door\"}'"
+
+# ---- Make it yours -------------------------------------------------------------------------
+#
+# There's room for one more here. For a room with many lights, make a row of its own in the folder
+# home/, such as home/01-bedroom.toml, and a button here with opens = "home/bedroom".
+#
+# Rooms:  a group you make in Home Assistant (Settings, Devices & services, Helpers) is one name for
+#         several lights, such as light.upstairs. Or use a whole area, by its ID:
+#
+# [[extras]]
+# icon = "custom"
+# side = "left"
+# label = "Kitchen\noff"
+# command = "sh ~/.config/fnstrip/rows/home.sh call light/turn_off '{\"area_id\": \"kitchen\"}'"
+#
+# A light at one brightness:
+#
+# [[extras]]
+# icon = "custom"
+# side = "left"
+# label = "Reading"
+# command = "sh ~/.config/fnstrip/rows/home.sh dim light.living_room 80"
+#
+# Blinds, or a garage door. Think before you put a door on a button that's easy to touch:
+#
+# [[extras]]
+# icon = "custom"
+# side = "left"
+# label = "Blinds"
+# source_command = "sh ~/.config/fnstrip/rows/home.sh show cover.blinds"
+# every = "5s"
+# text1 = "{state}"
+# command = "sh ~/.config/fnstrip/rows/home.sh toggle cover.blinds"
+#
+# Anything else: `call` takes any action that Home Assistant's own Developer tools, Actions page
+# shows, with the same data, as JSON:
+#
+#   command = "sh ~/.config/fnstrip/rows/home.sh call vacuum/start '{\"entity_id\": \"vacuum.robot\"}'"
+#   command = "sh ~/.config/fnstrip/rows/home.sh call light/turn_on '{\"entity_id\": \"light.lamp\", \"color_name\": \"red\"}'"
+#
+# No Home Assistant? Many lamps and plugs answer to a plain web address on your own network. For one
+# that does, such as those with Tasmota (not tried):
+#
+#   command = "curl -s -m 2 'http://ADDRESS-OF-THE-PLUG/cm?cmnd=Power%20Toggle'"

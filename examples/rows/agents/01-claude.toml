@@ -1,0 +1,88 @@
+# Claude Code in detail: your limits, this conversation, what you used today and this week, and
+# your most used models.
+#
+# Put claude-history.sh in rows/, the folder above this one (fnstrip only takes .toml files as
+# rows). It needs jq, and explains what it reads. The first two buttons need Claude Code's
+# status line to keep a copy; "Other distributions" in 03-agents.toml has that setting. It's as new
+# as your last message, where Omarchy's own numbers can be 15 minutes old.
+
+title = "Claude"
+
+[[extras]]
+# The 5-hour limit, then the weekly one.
+icon = "custom"
+side = "left"
+source = "$XDG_RUNTIME_DIR/claude-status.json"
+label = "Limits"
+bar1 = "{rate_limits.five_hour.used_percentage}"
+text1 = "{rate_limits.five_hour.resets_at|left}"
+bar2 = "{rate_limits.seven_day.used_percentage}"
+text2 = "{rate_limits.seven_day.resets_at|left}"
+warn = 75
+alert = 95
+stale = "15m"
+
+[[extras]]
+# How full the newest conversation is, and its model.
+icon = "custom"
+side = "left"
+source = "$XDG_RUNTIME_DIR/claude-status.json"
+label = "Context"
+bar1 = "{context_window.used_percentage}"
+text2 = "{model.display_name}"
+warn = 75
+alert = 90
+stale = "15m"
+
+[[extras]]
+# Tokens Claude wrote, and in how many replies.
+icon = "custom"
+side = "left"
+source_command = "sh ~/.config/fnstrip/rows/claude-history.sh"
+every = "10s"
+label = "Today"
+text1 = "{today.tokens} tokens"
+text2 = "{today.replies} replies"
+
+[[extras]]
+icon = "custom"
+side = "left"
+source_command = "sh ~/.config/fnstrip/rows/claude-history.sh"
+every = "10s"
+label = "7 days"
+text1 = "{week.tokens} tokens"
+text2 = "{week.replies} replies"
+
+[[extras]]
+# Your most used models: their share of the tokens. There can be ten, models.0 to models.9:
+# copy a button and change its number for more, or delete those that stay empty.
+icon = "custom"
+source_command = "sh ~/.config/fnstrip/rows/claude-history.sh"
+every = "10s"
+label = "{models.0.name}"
+bar1 = "{models.0.share}"
+text2 = "{models.0.tokens} tokens"
+
+[[extras]]
+icon = "custom"
+source_command = "sh ~/.config/fnstrip/rows/claude-history.sh"
+every = "10s"
+label = "{models.1.name}"
+bar1 = "{models.1.share}"
+text2 = "{models.1.tokens} tokens"
+
+[[extras]]
+icon = "custom"
+source_command = "sh ~/.config/fnstrip/rows/claude-history.sh"
+every = "10s"
+label = "{models.2.name}"
+bar1 = "{models.2.share}"
+text2 = "{models.2.tokens} tokens"
+
+[[extras]]
+icon = "custom"
+source_command = "sh ~/.config/fnstrip/rows/claude-history.sh"
+every = "10s"
+label = "{models.3.name}"
+bar1 = "{models.3.share}"
+text2 = "{models.3.tokens} tokens"

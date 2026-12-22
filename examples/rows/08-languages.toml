@@ -1,0 +1,139 @@
+# Languages: a button for each language you type in, green while it's the current one; and emojis,
+# in rows of their own.
+#
+# Put languages.sh in the same folder as this file. It finds your languages by itself: on Omarchy,
+# those you choose with `omarchy setup keyboard`, or in its menu under Keyboard Inputs. A place
+# that's free says "Add a language", and a tap opens that choice. Super+I still goes through them.
+#
+# Tried on Omarchy, with two languages. It needs Hyprland; for KDE Plasma, GNOME, Sway, niri,
+# X11 and IBus, see "Other desktops" at the end. Before that: your own names, a single button for
+# your everyday row, more languages, and what to do if something isn't right.
+
+title = "Languages"
+
+[[extras]]
+icon = "custom"
+side = "left"
+label = "{name1}"
+source_command = "sh ~/.config/fnstrip/rows/languages.sh"
+every = "5s"
+command = "sh ~/.config/fnstrip/rows/languages.sh go 1"
+status = "sh ~/.config/fnstrip/rows/languages.sh is 1"
+
+[[extras]]
+icon = "custom"
+side = "left"
+label = "{name2}"
+source_command = "sh ~/.config/fnstrip/rows/languages.sh"
+every = "5s"
+command = "sh ~/.config/fnstrip/rows/languages.sh go 2"
+status = "sh ~/.config/fnstrip/rows/languages.sh is 2"
+
+[[extras]]
+icon = "custom"
+side = "left"
+label = "{name3}"
+source_command = "sh ~/.config/fnstrip/rows/languages.sh"
+every = "5s"
+command = "sh ~/.config/fnstrip/rows/languages.sh go 3"
+status = "sh ~/.config/fnstrip/rows/languages.sh is 3"
+
+# Emojis, in rows of their own: see the languages folder.
+[[extras]]
+icon = "custom"
+image = "😀"
+label = "Faces ›"
+opens = "languages/faces"
+
+[[extras]]
+icon = "custom"
+image = "👍"
+label = "Hands ›"
+opens = "languages/hands"
+
+[[extras]]
+icon = "custom"
+image = "❤️"
+label = "Hearts ›"
+opens = "languages/hearts"
+
+[[extras]]
+icon = "custom"
+image = "🎉"
+label = "Things ›"
+opens = "languages/things"
+
+# ---- Make it yours -------------------------------------------------------------------------
+#
+# Your own names: put your text in place of {name1}, such as label = "EN" and label = "FR". The bar
+# has Latin, Greek and Cyrillic letters (Français, Ελληνικά, Русский), but not Arabic, Hebrew or
+# Asian ones. For those, or for a flag, use a picture: image = "~/Pictures/flag.png". The numbers
+# are places in your list, so if you change its order, change your names too.
+#
+# More than three: copy one of the first three buttons and count on, in three places: {name4}, go 4
+# and is 4. Up to nine work. Never need more than two? Delete the third.
+#
+# One button, which shows the current language and goes to the next with a tap. It's handy in the
+# row you see most: put it in ~/.config/fnstrip/config.toml.
+#
+# [[extras]]
+# icon = "custom"
+# side = "left"
+# label = "{current}"
+# source_command = "sh ~/.config/fnstrip/rows/languages.sh"
+# command = "sh ~/.config/fnstrip/rows/languages.sh go next"
+#
+# The same language on another keyboard, such as Dvorak, Canadian French or phonetic Russian, is a
+# layout of its own: choose it in the same list, and it gets a place like any other. For just the
+# odd é or ñ you may not need a second one: "English (US, intl., with dead keys)" has them, and so
+# does a Compose key.
+#
+# Japanese, Chinese or Korean, which need an input method: `omarchy setup input`, or Fcitx's own
+# settings. They come after the keyboard layouts here.
+#
+# Hyprland without Omarchy: set the list in Hyprland's own config (kb_layout, such as "us,fr,gr"),
+# and in languages.sh, change what "Add a language" opens.
+#
+# ---- If something isn't right ----------------------------------------------------------------
+#
+# - Super+C and other shortcuts stop working in Greek, Russian or Arabic, say: Hyprland goes by the first
+#   layout in the list, so keep one with Latin letters first. Omarchy does that by itself.
+# - A language is missing: `sh ~/.config/fnstrip/rows/languages.sh` lists what it finds.
+# - It says a short code, such as gr, not a name: /usr/share/X11/xkb/rules/evdev.lst has the names,
+#   from the package xkeyboard-config. Some distributions keep it elsewhere; languages.sh says where.
+# - The letters printed on your keys stay the same, of course: stickers or a keyboard cover help.
+#
+# ---- Other desktops ------------------------------------------------------------------------
+#
+# These don't use languages.sh. First add the languages in your desktop's own settings. Then put one
+# of these for each in place of the first three buttons, with your own names. The numbers are places
+# in your desktop's list, from 0. KDE Plasma, Sway and niri are checked against their
+# manual or code, and none of them has been tried: please say if one doesn't work.
+#
+# KDE Plasma 6 (Plasma 5 has qdbus in place of qdbus6):
+#
+# [[extras]]
+# icon = "custom"
+# side = "left"
+# label = "Greek"
+# command = "qdbus6 org.kde.keyboard /Layouts org.kde.KeyboardLayouts.setLayout 1"
+# status = "test \"$(qdbus6 org.kde.keyboard /Layouts org.kde.KeyboardLayouts.getLayout)\" = 1"
+#
+# For the others, change these two lines of that button:
+#
+#   Sway:       command = "swaymsg input type:keyboard xkb_switch_layout 1"
+#               status = "swaymsg -t get_inputs | jq -e 'any(.[]; .xkb_active_layout_index == 1)'"
+#   niri:       command = "niri msg action switch-layout 1"
+#               status = "niri msg --json keyboard-layouts | jq -e '.current_idx == 1'"
+#   Fcitx 5:    command = "fcitx5-remote -s keyboard-gr"     (`fcitx5-remote -n` says the current one)
+#               status = "test \"$(fcitx5-remote -n)\" = keyboard-gr"
+#   IBus:       command = "ibus engine xkb:gr::gre"          (`ibus list-engine` has the names)
+#               status = "test \"$(ibus engine)\" = xkb:gr::gre"
+#   X11:        command = "setxkbmap gr"                     (MATE, Xfce, i3 and others; not Wayland)
+#               status = "setxkbmap -query | grep -q 'layout: *gr$'"
+#               This replaces the whole layout, so your desktop's own switcher may not agree.
+#
+# GNOME gives commands no way of its own to switch. The extension "Input source D-Bus interface"
+# adds one, and its page has the command to put here:
+# https://extensions.gnome.org/extension/6547/input-source-d-bus-interface/
+# Without it, GNOME's own Super+Space still works.

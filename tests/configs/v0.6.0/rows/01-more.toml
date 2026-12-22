@@ -1,0 +1,11 @@
+title = "More of it"
+
+[[extras]]
+icon = "custom"
+label = "Sub"
+opens = "more/sub"
+
+[[extras]]
+icon = "custom"
+label = "Main"
+opens = "main"

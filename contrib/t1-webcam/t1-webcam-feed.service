@@ -1,0 +1,15 @@
+# Holds the browser camera /dev/video10 ("T1 camera (browser)") for the whole session, showing a
+# card until t1-webcam.service sends live frames. It starts and stops that service, which has the
+# real camera, as apps start and stop watching.
+# Chrome drops the camera if the device's writer ever changes, hence one writer throughout.
+# Install to ~/.config/systemd/user/t1-webcam-feed.service (see README.md).
+[Unit]
+Description=T1 browser camera: steady feed (card or live camera)
+
+[Service]
+ExecStart=%h/.local/bin/t1-webcam-feed
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

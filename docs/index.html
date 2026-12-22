@@ -33,8 +33,9 @@
   <nav>
     <a href="#features">What it does</a>
     <a href="#rows">See it</a>
+    <a href="#play">How it works</a>
+    <a href="#examples">Rows</a>
     <a href="#themes">Themes</a>
-    <a href="#configure">Make it yours</a>
     <a href="#install">Install</a>
     <a href="#docs">Docs</a>
     <a href="#faq">FAQ</a>
@@ -48,8 +49,8 @@
     <p class="lede">
       fnstrip is a Touch Bar renderer for T1 MacBook Pros on
       <a href="https://github.com/standardagents/t1bridge">T1Bridge</a>. It keeps Esc, the F-keys,
-      brightness, volume and media, and adds buttons that run your own commands, live meters,
-      and the camera and mic, right on the strip.
+      brightness, volume and media, and adds live meters, the camera and mic, and
+      as many rows of your own buttons as you like, all from simple config files.
     </p>
 
     <p class="fun"><b>Enjoy your old MacBook's Touch Bar again, on Linux.</b> fnstrip is for the
@@ -74,7 +75,7 @@
       </div>
       <p class="fallback-only fallback-note">This browser can't run the live bar: it needs WebAssembly, in
         browsers from 2021 on (Safari 15, Chrome and Edge 91, Firefox 89). Here's a recording; the rest of
-        the page, the config builder included, works as usual.</p>
+        the page works as usual.</p>
       <div class="keys">
         <button id="fn" class="key fn" type="button" aria-label="fn key: hold for F1 to F12, double-tap for the extras row">fn</button>
         <div class="numrow" aria-hidden="true">
@@ -88,6 +89,9 @@
       </div>
       <p id="said" class="said" aria-live="polite">&nbsp;</p>
       <div class="skins" id="skins" role="group" aria-label="Theme"><span class="muted">Theme</span></div>
+      <!-- The example rows for the bar, in each theme; app.js loads one when it's needed. -->
+      <div id="row-sheets" hidden><i data-theme="default" data-src="media/rows/bar-default.png"></i><i data-theme="pastel" data-src="media/rows/bar-pastel.png"></i><i data-theme="mono" data-src="media/rows/bar-mono.png"></i><i data-theme="rainbow" data-src="media/rows/bar-rainbow.png"></i></div>
+      <p class="skins-hint"><button id="open-menu" class="chip primary" type="button">Open the menu of rows</button></p>
       <p class="skins-hint">Double-tap fn (or <kbd>F</kbd>) to see the theme on your own buttons and live meters.</p>
     </div>
     <p class="phone-note">Best on a computer screen (or, of course, the laptop with the Touch Bar):
@@ -95,6 +99,7 @@
 
     <ul class="hints">
       <li><b>Hold fn</b> (or <kbd>F</kbd>) for the F1&ndash;F12 keys. <b>Double-tap fn</b> for your own buttons and meters, and tap the camera, mic or VPN for real examples.</li>
+      <li><b>Double-tap fn and hold</b> for the menu, with the <a href="#examples">rows you can add</a>: music, weather, timers and more. Tap your way in, and <b>&lsaquo;</b> or fn to go back. They show made-up values here, and their buttons say what they'd run.</li>
       <li><b>Drag a slider.</b> Brightness really dims this page; the keyboard one lights the keys. Tap the speaker or keyboard icon to switch them off and on.</li>
       <li><b>Tap play</b> for a little tune: the button lights up with its spectrum, as it does on the bar for any player. Previous and next change the track.</li>
       <li><b>Pick a theme</b> under the bar. <b>Hold esc for 3 seconds</b> (it fills up) for the About page: Restart, the test screen, and the logo links here.</li>
@@ -110,11 +115,11 @@
   <section id="features">
     <h2>What's on the strip</h2>
     <div class="cards">
-      <article><h3>The keys you had</h3><p>Esc, F1&ndash;F12 on <kbd>fn</kbd>, media keys. Nothing lost from T1Bridge's own bar.</p></article>
-      <article><h3>Sliders that follow you</h3><p>Brightness, keyboard light and volume show their level and track your finger. Tap the icons to mute or turn the keyboard light off.</p></article>
+      <article><h3>The keys you had, and better</h3><p>Esc, F1&ndash;F12 on <kbd>fn</kbd>, media keys, and sliders for brightness, keyboard light and volume that follow your finger.</p></article>
       <article><h3>Your own buttons</h3><p>Any command, one tap away, lit while it's on: VPN, do-not-disturb, a dev server, a backup.</p></article>
       <article><h3>Live meters</h3><p>CPU, temperature, fans, memory, disk, network and battery, with their history already there when you look.</p></article>
       <article><h3>Music you can see</h3><p>Play/pause lights up while something plays, with a live spectrum of what you're hearing.</p></article>
+      <article><h3>Rows for everything</h3><p>Meetings, music, weather, timers, screenshots, lights: <a href="#examples">ten rows to copy</a>, a menu to switch between them, and any you make.</p></article>
       <article><h3>Camera and mic</h3><p>See your camera's picture and your mic's sound on their buttons, so you know at a glance when they're live.</p></article>
       <article><h3>Themes</h3><p>Default, pastel, mono or rainbow, across the whole bar, meters included. Any colour can be changed on top.</p></article>
       <article><h3>Safe to try</h3><p>A typo in the config costs only that line, not your setup; if fnstrip stops, T1Bridge's own bar comes back.</p></article>
@@ -156,115 +161,124 @@
     </figure>
   </section>
 
+  <section id="play">
+    <h2>Your bar is a folder of small files</h2>
+    <p class="intro-text">Each row of buttons is one text file in <code>~/.config/fnstrip/rows/</code>. No app to learn, nothing to compile: so play.</p>
+    <div class="cards">
+      <article><h3>1. Back it up</h3><p>Copy the folder. That's your whole setup, safe, and one command puts it back.</p></article>
+      <article><h3>2. Drop new ones in</h3><p>Copy in <a href="#examples">the examples</a>, or a row from a friend. fnstrip notices, and offers a Restart.</p></article>
+      <article><h3>3. Tweak it live</h3><p>Open a file in any editor, change a label or a command, save, and tap Restart on the bar. A few seconds later, there it is.</p></article>
+      <article><h3>4. Keep the good bits</h3><p>Copy the buttons you like into files of your own, and delete the rest. The menu follows.</p></article>
+    </div>
+    <p class="muted">You can't break much: a mistake costs only its own line, <code>fnstrip --check</code> says which one, and your backup is right there. <a href="#start">Here are the commands</a>.</p>
+  </section>
+
+  <section id="examples">
+    <h2>Rows to start from</h2>
+    <p class="intro-text">fnstrip starts simple, with one row of buttons. These are ready to copy when you want more:
+      each is a small config file, with comments that say what it does, other ways to do it, and what to change on another desktop.
+      <a href="#start">Get them all</a>, then keep what you like. The link under each opens its file on GitHub. Drawn by fnstrip itself, with made-up values: tap one to try it on the bar at the top.</p>
+    <figure class="strip">
+      <div class="bezel"><img src="media/rows/menu.png" width="2170" height="60" loading="lazy" alt="The menu row"></div>
+      <figcaption><b>The menu.</b> Double-tap fn and hold: a button for each row you have. It fills itself in. <span class="muted">Needs nothing.</span> <a href="https://github.com/acmccubbin/fnstrip/blob/main/examples/rows/00-menu.toml">00-menu.toml</a></figcaption>
+    </figure>
+    <figure class="strip">
+      <div class="bezel"><img src="media/rows/meetings.png" width="2170" height="60" loading="lazy" alt="The Meetings row"></div>
+      <figcaption><b>Meetings.</b> Your mic, the camera with its picture, do not disturb, keep awake, and a timer for the meeting. <span class="muted">Needs: Omarchy for do not disturb and keep awake (other desktops are in the file); <code>contrib/t1-webcam</code> for the camera.</span> <a href="https://github.com/acmccubbin/fnstrip/blob/main/examples/rows/01-meetings.toml">01-meetings.toml</a></figcaption>
+    </figure>
+    <figure class="strip">
+      <div class="bezel"><img src="media/rows/music.png" width="2170" height="60" loading="lazy" alt="The Music row"></div>
+      <figcaption><b>Music.</b> Whatever is playing: pause it, skip, go back 10 seconds, or switch player. <span class="muted">Needs: <code>playerctl</code>.</span> <a href="https://github.com/acmccubbin/fnstrip/blob/main/examples/rows/02-music.toml">02-music.toml</a></figcaption>
+      <details class="ref subrows"><summary>1 more row that its buttons open</summary>
+        <div class="bezel"><img src="media/rows/music-radio.png" width="2170" height="60" loading="lazy" alt="The Radio row"></div>
+        <p><b>Radio.</b> Six stations, one tap each. Needs <code>mpv</code>. <a href="https://github.com/acmccubbin/fnstrip/blob/main/examples/rows/music/01-radio.toml">music/01-radio.toml</a></p>
+      </details>
+    </figure>
+    <figure class="strip">
+      <div class="bezel"><img src="media/rows/agents.png" width="2170" height="60" loading="lazy" alt="The AI agents row"></div>
+      <figcaption><b>AI agents.</b> How much of your Claude Code, Codex and Antigravity limits is used, and when they reset. <span class="muted">Needs: Omarchy, or those tools. Codex not tried.</span> <a href="https://github.com/acmccubbin/fnstrip/blob/main/examples/rows/03-agents.toml">03-agents.toml</a></figcaption>
+      <details class="ref subrows"><summary>3 more rows that its buttons open</summary>
+        <div class="bezel"><img src="media/rows/agents-claude.png" width="2170" height="60" loading="lazy" alt="The Claude Code row"></div>
+        <p><b>Claude Code.</b> Limits, context, tokens, and the models you use most. <a href="https://github.com/acmccubbin/fnstrip/blob/main/examples/rows/agents/01-claude.toml">agents/01-claude.toml</a></p>
+        <div class="bezel"><img src="media/rows/agents-codex.png" width="2170" height="60" loading="lazy" alt="The Codex row"></div>
+        <p><b>Codex.</b> Limits and use. Not tried. <a href="https://github.com/acmccubbin/fnstrip/blob/main/examples/rows/agents/02-codex.toml">agents/02-codex.toml</a></p>
+        <div class="bezel"><img src="media/rows/agents-antigravity.png" width="2170" height="60" loading="lazy" alt="The Antigravity row"></div>
+        <p><b>Antigravity.</b> Limits and use. Only its values are tried. <a href="https://github.com/acmccubbin/fnstrip/blob/main/examples/rows/agents/03-antigravity.toml">agents/03-antigravity.toml</a></p>
+      </details>
+    </figure>
+    <figure class="strip">
+      <div class="bezel"><img src="media/rows/focus.png" width="2170" height="60" loading="lazy" alt="The Focus row"></div>
+      <figcaption><b>Focus.</b> A 25-minute timer, short and long breaks, and how many you've finished. <span class="muted">Needs: <code>notify-send</code>.</span> <a href="https://github.com/acmccubbin/fnstrip/blob/main/examples/rows/04-focus.toml">04-focus.toml</a></figcaption>
+      <details class="ref subrows"><summary>1 more row that its buttons open</summary>
+        <div class="bezel"><img src="media/rows/focus-timers.png" width="2170" height="60" loading="lazy" alt="The Timers row"></div>
+        <p><b>Timers.</b> Tea, washing, and one for anything: pause, reset, 5 minutes more or less. <a href="https://github.com/acmccubbin/fnstrip/blob/main/examples/rows/focus/01-timers.toml">focus/01-timers.toml</a></p>
+      </details>
+    </figure>
+    <figure class="strip">
+      <div class="bezel"><img src="media/rows/weather.png" width="2170" height="60" loading="lazy" alt="The Weather row"></div>
+      <figcaption><b>Weather.</b> Now, and seven days. Tap the pin to choose your town; °F and mph in the United States, °C and km/h elsewhere, or as you set it. <span class="muted">Needs: <code>curl</code>, <code>jq</code>, and the font Noto Color Emoji.</span> <a href="https://github.com/acmccubbin/fnstrip/blob/main/examples/rows/05-weather.toml">05-weather.toml</a></figcaption>
+      <details class="ref subrows"><summary>1 more row that its buttons open</summary>
+        <div class="bezel"><img src="media/rows/weather-hours.png" width="2170" height="60" loading="lazy" alt="The Hours row"></div>
+        <p><b>Hours.</b> The coming hours, wind and sun. <a href="https://github.com/acmccubbin/fnstrip/blob/main/examples/rows/weather/01-hours.toml">weather/01-hours.toml</a></p>
+      </details>
+    </figure>
+    <figure class="strip">
+      <div class="bezel"><img src="media/rows/clocks.png" width="2170" height="60" loading="lazy" alt="The Clocks row"></div>
+      <figcaption><b>Clocks.</b> The time in seven cities. Move them all an hour on or back, to find a time that suits everyone. <span class="muted">Needs: the font Noto Color Emoji.</span> <a href="https://github.com/acmccubbin/fnstrip/blob/main/examples/rows/06-clocks.toml">06-clocks.toml</a></figcaption>
+    </figure>
+    <figure class="strip">
+      <div class="bezel"><img src="media/rows/screenshots.png" width="2170" height="60" loading="lazy" alt="The Screenshots row"></div>
+      <figcaption><b>Screenshots.</b> An area, a window or everything, to a folder or to paste. Copy the text out of a picture, pick a colour, record the screen. <span class="muted">Needs: Hyprland, Sway and others like them: <code>grim</code>, <code>slurp</code>, <code>tesseract</code>, <code>hyprpicker</code>.</span> <a href="https://github.com/acmccubbin/fnstrip/blob/main/examples/rows/07-screenshots.toml">07-screenshots.toml</a></figcaption>
+    </figure>
+    <figure class="strip">
+      <div class="bezel"><img src="media/rows/languages.png" width="2170" height="60" loading="lazy" alt="The Languages row"></div>
+      <figcaption><b>Languages.</b> A button for each language you type in, found by itself, and rows of emojis. <span class="muted">Needs: Hyprland and <code>jq</code> (other desktops are in the file).</span> <a href="https://github.com/acmccubbin/fnstrip/blob/main/examples/rows/08-languages.toml">08-languages.toml</a></figcaption>
+      <details class="ref subrows"><summary>4 more rows that its buttons open</summary>
+        <div class="bezel"><img src="media/rows/languages-faces.png" width="2170" height="60" loading="lazy" alt="The Faces row"></div>
+        <p><b>Faces.</b> Tap one, and it's typed where you're writing. <a href="https://github.com/acmccubbin/fnstrip/blob/main/examples/rows/languages/01-faces.toml">languages/01-faces.toml</a></p>
+        <div class="bezel"><img src="media/rows/languages-hands.png" width="2170" height="60" loading="lazy" alt="The Hands row"></div>
+        <p><b>Hands.</b> The same, for hands. <a href="https://github.com/acmccubbin/fnstrip/blob/main/examples/rows/languages/02-hands.toml">languages/02-hands.toml</a></p>
+        <div class="bezel"><img src="media/rows/languages-hearts.png" width="2170" height="60" loading="lazy" alt="The Hearts row"></div>
+        <p><b>Hearts.</b> Hearts. <a href="https://github.com/acmccubbin/fnstrip/blob/main/examples/rows/languages/03-hearts.toml">languages/03-hearts.toml</a></p>
+        <div class="bezel"><img src="media/rows/languages-things.png" width="2170" height="60" loading="lazy" alt="The Things row"></div>
+        <p><b>Things.</b> And everything else. <a href="https://github.com/acmccubbin/fnstrip/blob/main/examples/rows/languages/04-things.toml">languages/04-things.toml</a></p>
+      </details>
+    </figure>
+    <figure class="strip">
+      <div class="bezel"><img src="media/rows/apps.png" width="2170" height="60" loading="lazy" alt="The Apps row"></div>
+      <figcaption><b>Apps.</b> A button for each app or web page you use most. The file says how to add any app. <span class="muted">Needs: Omarchy, or your own commands. Partly tried.</span> <a href="https://github.com/acmccubbin/fnstrip/blob/main/examples/rows/09-apps.toml">09-apps.toml</a></figcaption>
+    </figure>
+    <figure class="strip">
+      <div class="bezel"><img src="media/rows/home.png" width="2170" height="60" loading="lazy" alt="The Home row"></div>
+      <figcaption><b>Home.</b> Lights, plugs, scenes, heating and sensors. The file takes you through it, from making a token to finding your lights' names. <span class="muted">Needs: a <a href="https://www.home-assistant.io">Home Assistant</a> of your own, <code>curl</code>, <code>jq</code>. Tested with a stand-in, not yet a real one.</span> <a href="https://github.com/acmccubbin/fnstrip/blob/main/examples/rows/10-home.toml">10-home.toml</a></figcaption>
+    </figure>
+    <p class="muted">Made and tried on Omarchy, except where it says so. Where a button depends on the desktop, the file has
+      lines for others too, such as GNOME and KDE Plasma, mostly not tried. <a href="https://github.com/acmccubbin/fnstrip/tree/main/examples/rows">The guide to the rows</a>
+      has the details, and shows how to make your own.</p>
+  </section>
+
   <section id="themes">
     <h2>Wear it your way</h2>
     <p class="intro-text">Four themes, each across the whole bar: buttons, sliders, meters and spectra. Drawn here by
       the same code as the bar above; click one to try it up there.</p>
     <div class="theme-strips" id="theme-strips"></div>
     <img class="fallback-only themes-still" src="media/themes.png" width="904" height="1160" loading="lazy" alt="The four themes, each with its controls and extras rows">
-    <div class="split">
+    <div class="split look" id="configure">
       <div>
-        <p>One line picks a theme. Mono is greys all the way across, camera included; pastel and rainbow give every button its own colour, and its meter follows it.</p>
-        <p>A <code>[colors]</code> section changes any single colour on top: your own "on" colour, a different background, your team's colours.</p>
-        <p class="muted">Colours: <code>background</code>, <code>plate</code>, <code>pressed</code>, <code>label</code>, <code>dim</code>, <code>lit</code>, <code>lit_pressed</code>, <code>fill</code>, <code>muted</code>.</p>
-      </div>
-      <pre class="code small"><code><span class="k">theme</span> = <span class="s">"mono"</span>
-
-<span class="h">[colors]</span>
-<span class="k">lit</span>   = <span class="s">"#c0392b"</span>   <span class="c"># "on" buttons in red</span>
-<span class="k">label</span> = <span class="s">"#f5e6c8"</span>   <span class="c"># warm white labels</span></code></pre>
-    </div>
-  </section>
-
-  <section id="configure" class="build">
-    <h2>Make it yours</h2>
-    <div class="build-phone">
-      <p>
-        The builder is made for the computer with the Touch Bar: pick your buttons there,
-        download the config, and drop it straight into <code>~/.config/fnstrip/</code>. On a
-        phone it's cramped, and the file would land on the wrong machine anyway.
-      </p>
-      <button id="build-open" class="chip" type="button" aria-controls="build-body" aria-expanded="false">Show it anyway</button>
-    </div>
-    <div class="build-body" id="build-body">
-      <p class="build-tip">Best done on the laptop with the Touch Bar: build your row here,
-        download the config, and drop it into place.</p>
-      <ol class="build-steps">
-        <li><b>Pick</b> your buttons, or start from a layout. They go live on the bar above (double-tap fn).</li>
-        <li><b>Arrange</b> them: drag along your row, or use <b>&lsaquo; &rsaquo;</b>. Toggles fill in from the left, meters from the right, as on the bar.</li>
-        <li><b>Download</b> the config and save it as <code>~/.config/fnstrip/config.toml</code>. The bar notices: its About page pops up, and <b>Restart</b> applies it.</li>
-      </ol>
-      <p class="live-note"><b>Everything you change here goes live on the bar at the top</b>: your
-        buttons, their order, the theme, the colours, even what the toggles run. Try your row
-        there before you download it.
-        <button class="chip primary try-it" type="button">&uarr; Try it on the bar</button></p>
-      <div class="palette" id="palette"></div>
-      <div class="build-bar">
-        <span id="picked" class="muted"></span>
-        <label class="setting">With fn up
-          <select id="default-row">
-            <option value="controls">controls</option>
-            <option value="function">F-keys</option>
-          </select>
-        </label>
-        <label class="setting">Theme <select id="theme"></select></label>
-        <label class="setting">Temperature
-          <select id="temperature-unit">
-            <option value="c">°C</option>
-            <option value="f">°F</option>
-          </select>
-        </label>
-        <label class="setting"><input id="startup" type="checkbox" checked> Startup animation</label>
-        <span class="starters" role="group" aria-label="Start from a layout">
-          <span class="muted">Start from</span>
-          <button class="chip starter" type="button" data-starter="default" title="What fnstrip shows with no config: the mic and CPU, memory, disk, network and battery">Default</button>
-          <button class="chip starter" type="button" data-starter="simple" title="The mic, CPU, memory and battery">Simple</button>
-          <button class="chip starter" type="button" data-starter="meters" title="Every meter, no toggles">All meters</button>
-        </span>
-        <button id="pick-all" class="chip" type="button">All ten</button>
-        <button id="pick-none" class="chip" type="button">Clear</button>
-      </div>
-      <details class="colors" id="colors">
-        <summary>Fine-tune colours <span class="muted" id="colors-count">as the theme</span></summary>
-        <p class="muted">Change any colour on top of the theme; the bar above and the preview below
-          follow, and the config gets a <code>[colors]</code> section. On pastel and rainbow, button
-          colours set the brightness and each button keeps its own hue.
-          <button id="colors-reset" class="chip" type="button" hidden>Back to the theme</button></p>
+        <h3>Your colours</h3>
+        <p>Pick a theme, and change any colour on top of it. The bar at the top follows as you do.
+          On pastel and rainbow, button colours set the brightness and each button keeps its own hue.</p>
+        <div class="build-bar">
+          <label class="setting">Theme <select id="theme"></select></label>
+          <span id="colors-count" class="muted"></span>
+          <button id="colors-reset" class="chip" type="button" hidden>Back to the theme</button>
+        </div>
         <div class="color-grid" id="color-grid"></div>
-      </details>
-      <figure class="strip">
-        <div class="bezel"><canvas id="preview" width="2170" height="60" role="img" aria-label="Your extras row"></canvas></div>
-        <figcaption>Your extras row, as the bar will draw it. Drag a button along it to move it.
-          <button class="link try-it" type="button">&uarr; Try it on the bar</button></figcaption>
-      </figure>
-      <div class="toggle-editor" id="toggle-editor" hidden>
-        <h3>What your buttons run and watch</h3>
-        <p class="muted">Each toggle runs a command when tapped, and lights up while its status
-          command succeeds (exits 0). Start from a ready-made one, or type your own: anything you
-          can run in a terminal works. fnstrip reads no output, only the status command's exit code.
-          The VPN and network meters graph the network interface you name (<code>ip link</code> lists them).</p>
-        <div class="toggle-cards" id="toggle-cards"></div>
       </div>
-      <div class="split">
-        <div>
-          <h3>Any command, any toggle</h3>
-          <p>
-            A toggle is an icon, a command to run when tapped, and an optional status command
-            that lights it while it's on, so any toggle can drive anything you can run from a
-            shell: do-not-disturb, keep-awake, night light, a backup, a dev server. More
-            ready-made commands are in <a href="#docs">the reference</a>.
-          </p>
-          <p class="muted">
-            Commands run with <code>sh -c</code> as you, so treat the file like a shell script.
-            A mistake in the config costs only its own line, and if fnstrip ever exits,
-            T1Bridge's own bar comes back.
-          </p>
-        </div>
-        <div>
-          <div class="code-head"><span>~/.config/fnstrip/config.toml</span><span class="actions"><button class="chip try-it" type="button">&uarr; Try it</button><button id="copy" class="chip" type="button">Copy</button><button id="download" class="chip primary" type="button">Download</button></span></div>
-          <pre class="code generated" id="config" aria-live="polite"></pre>
-          <p class="muted small">To check a config before you use it (fnstrip 0.3.0 and later): <code>fnstrip --check config.toml</code> lists any mistakes by line, and <code>fnstrip --preview config.toml</code> draws its three rows into <code>fnstrip-preview.png</code> with the bar's own drawing code, no Touch Bar needed.</p>
-        </div>
+      <div>
+        <div class="code-head"><span>~/.config/fnstrip/config.toml</span><span class="actions"><button class="chip try-it" type="button">&uarr; See it on the bar</button><button id="copy" class="chip primary" type="button">Copy</button></span></div>
+        <pre class="code generated" id="config" aria-live="polite"></pre>
+        <p class="muted small">Put these lines at the top of your config, above the first <code>[[extras]]</code>, in place of any with the same names. fnstrip notices when you save, and offers a Restart.</p>
       </div>
     </div>
   </section>
@@ -296,8 +310,24 @@ sha256sum -c $f.sha256 &amp;&amp; chmod +x $f &amp;&amp; ./$f</code></pre>
         <p class="muted">It never replaces a file of yours and never uses <code>sudo</code>: packages and drivers it can't find are printed as commands for you to run (Arch, Debian/Ubuntu and Fedora named). Run <code>fnstrip</code> again any time to check; <code>fnstrip --check</code> gives the same report without questions.</p>
       </li>
       <li>
-        <h3>Make it yours <span class="opt">optional</span></h3>
-        <p>Without a config of your own you get the built-in default: the controls, the F-keys, and an extras row with a mic toggle and CPU, memory, disk, network and battery meters. Build your own with <a href="#configure">the builder</a> above, or edit the default that step 2 wrote (<code>fnstrip --print-default-config</code> prints it too). Save it as <code>~/.config/fnstrip/config.toml</code> and restart the service: <code>systemctl --user restart t1-touchbar.service</code>.</p>
+        <h3 id="start">Make it yours <span class="opt">optional</span></h3>
+        <p>You now have the controls, the F-keys, and a row with the mic and meters. For more, get all the <a href="#examples">example rows</a> and play:</p>
+        <div class="code-head"><span>terminal</span><span class="actions"><button class="chip copy-code" type="button">Copy</button></span></div>
+        <pre class="code"><code># Keep a copy of your config
+cp -a ~/.config/fnstrip ~/fnstrip-backup
+
+# Get the examples, without replacing any file of yours
+curl -L https://github.com/acmccubbin/fnstrip/archive/refs/heads/main.tar.gz | tar xz
+mkdir -p ~/.config/fnstrip/rows
+cp -rn fnstrip-main/examples/rows/. ~/.config/fnstrip/rows/</code></pre>
+        <ul class="ticks">
+          <li><b>Restart.</b> fnstrip notices the new files, and its About page opens on the bar. Tap <b>Restart</b> there.</li>
+          <li><b>Look around.</b> Double-tap <kbd>fn</kbd> and hold for the menu, and tap a row.</li>
+          <li><b>Tweak it live.</b> Open a file in <code>~/.config/fnstrip/rows/</code> in any editor: it says what its lines do. Change something, save, tap Restart, look. Repeat.</li>
+          <li><b>Make it your own.</b> Copy the <code>[[extras]]</code> blocks you like into a file of yours, such as <code>01-mine.toml</code>, and delete the files you don't need. The menu follows.</li>
+          <li><b>Something looks empty?</b> <code>fnstrip --check</code> says which button, and why. Often it's a program you don't have.</li>
+        </ul>
+        <p class="muted">These rows run commands as you, and some look things up on the internet while they show, such as the weather. Had enough? <code>rm -r ~/.config/fnstrip &amp;&amp; mv ~/fnstrip-backup ~/.config/fnstrip</code> puts everything back.</p>
       </li>
     </ol>
     <details class="ref by-hand">
@@ -328,7 +358,8 @@ systemctl --user restart t1-touchbar.service</code></pre>
       <b>Changed your mind?</b> Two commands give you T1Bridge's own bar back:
       <code>rm ~/.config/t1bridge/renderer</code> and
       <code>systemctl --user restart t1-touchbar.service</code>.
-      If fnstrip ever fails to start or exits, T1Bridge falls back to its own bar by itself.
+      If fnstrip ever fails to start or exits, T1Bridge falls back to its own bar by itself
+      (<a href="#stops">and stays on it until the service restarts</a>).
     </div>
   </section>
 
@@ -346,6 +377,8 @@ systemctl --user restart t1-touchbar.service</code></pre>
       <tr><td>Tap the keyboard icon</td><td>Backlight off, then back on to the level it had.</td></tr>
       <tr><td>Hold <kbd>fn</kbd></td><td>Esc and F1&ndash;F12 (or the controls, with <code>default_row = "function"</code>).</td></tr>
       <tr><td>Double-tap <kbd>fn</kbd></td><td>Your extras row. It stays until the next <kbd>fn</kbd> press.</td></tr>
+      <tr><td>Double-tap <kbd>fn</kbd> and hold</td><td>The menu of your <a href="#add-rows">rows</a>, if you've added it. It stays until you tap one, or press <kbd>fn</kbd>.</td></tr>
+      <tr><td>Press <kbd>fn</kbd> once</td><td>Goes back: from a row inside another to the one above, and from any other to the controls.</td></tr>
       <tr><td>Hold <kbd>esc</kbd> for 3 seconds, on any row</td><td>The About page (the key fills up as you hold; let go early and it's an ordinary Esc). It shows the version, and whether your config has a mistake or has changed, or the setup is missing something. <b>Restart</b> applies a changed config (and runs a newly installed fnstrip), <b>Test screen</b> shows animations with frame rate, render time and CPU (a tap or <kbd>fn</kbd> brings you back), and the logo opens this page. <kbd>fn</kbd> or <b>done</b> to leave.</td></tr>
       <tr><td>Save a changed config</td><td>The About page opens by itself, with Restart lit to apply it.</td></tr>
       <tr><td>Touch, or press <kbd>fn</kbd>, during the startup animation</td><td>Skips it.</td></tr>
@@ -364,11 +397,58 @@ systemctl --user restart t1-touchbar.service</code></pre>
       <tr><td><code>theme</code></td><td><code>"default"</code>, <code>"pastel"</code>, <code>"mono"</code>, <code>"rainbow"</code></td><td>The colours of the whole bar, meters included.</td></tr>
       <tr><td><code>[colors]</code></td><td><code>background</code>, <code>plate</code>, <code>pressed</code>, <code>label</code>, <code>dim</code>, <code>lit</code>, <code>lit_pressed</code>, <code>fill</code>, <code>muted</code> = <code>"#rrggbb"</code></td><td>Changes single colours of the theme.</td></tr>
       <tr><td><code>[[extras]]</code></td><td>up to 10</td><td>One button of the extras row, with the keys below.</td></tr>
-      <tr><td>&emsp;<code>icon</code></td><td>toggles: <code>camera</code>, <code>mic</code>, <code>vpn</code>; meters: <code>cpu</code>, <code>mem</code>, <code>disk</code>, <code>net</code>, <code>battery</code>, <code>temp</code>, <code>fan</code></td><td>Toggles fill in from the left after Esc, meters from the right end.</td></tr>
-      <tr><td>&emsp;<code>command</code></td><td>a shell command</td><td>Runs with <code>sh -c</code> when tapped (optional for meters).</td></tr>
+      <tr><td>&emsp;<code>icon</code></td><td>toggles: <code>camera</code>, <code>mic</code>, <code>vpn</code>; meters: <code>cpu</code>, <code>mem</code>, <code>disk</code>, <code>net</code>, <code>battery</code>, <code>temp</code>, <code>fan</code>; your own values: <code>custom</code></td><td>Toggles fill in from the left after Esc, meters and custom buttons from the right end.</td></tr>
+      <tr><td>&emsp;<code>command</code></td><td>a shell command</td><td>Runs with <code>sh -c</code> when tapped. Optional for meters and custom buttons, but they're buttons too: <code>command = "xterm -e btop"</code> on <code>cpu</code> opens btop (with your terminal in xterm's place).</td></tr>
+      <tr><td>&emsp;<code>opens</code></td><td>e.g. <code>"radio"</code></td><td>Shows that <a href="#add-rows">row</a> when tapped, instead of running a command.</td></tr>
       <tr><td>&emsp;<code>status</code></td><td>a shell command</td><td>Lights the button while it exits 0. Checked every second while the row shows, and after a tap.</td></tr>
+      <tr><td>&emsp;<code>at_login</code></td><td>a shell command</td><td>Runs once after each login, such as one that turns the mic on. Not when fnstrip restarts.</td></tr>
       <tr><td>&emsp;<code>interface</code></td><td>e.g. <code>"wg0"</code></td><td>For <code>vpn</code> and <code>net</code>: which network interface to graph.</td></tr>
+      <tr><td>&emsp;<code>side</code></td><td><code>"left"</code>, <code>"right"</code></td><td>Moves a button to the other end of the row.</td></tr>
     </table></div>
+    </details>
+
+    <details class="ref" id="add-rows" open>
+      <summary><h3>Add your own rows</h3></summary>
+    <p class="muted">fnstrip starts with one extras row. Want more? Each file you put in <code>~/.config/fnstrip/rows/</code> is another one. It's only config: nothing to compile, and no pull request to send. <a href="#start">Get the examples</a> to start with.</p>
+    <div class="table-wrap"><table>
+      <tr><th>To</th><th>Do this</th></tr>
+      <tr><td>Add, change or remove a row</td><td>Add, edit or delete its file. fnstrip notices, and the About page opens on the bar with <b>Restart</b> to apply it.</td></tr>
+      <tr><td>Show it</td><td>With <a href="https://github.com/acmccubbin/fnstrip/blob/main/examples/rows/00-menu.toml"><code>00-menu.toml</code></a>, double-tap <kbd>fn</kbd> <b>and hold</b> for a menu with a button for each row. Without it, each quick double-tap shows the next row, in the order of the files' names. One press of <kbd>fn</kbd> leaves.</td></tr>
+      <tr><td>Open it from a button</td><td>Give the button <code>opens = "radio"</code>, for <code>rows/radio.toml</code>, or <code>rows/2-radio.toml</code>: a number in front only sets the order.</td></tr>
+      <tr><td>Give a row rows of its own</td><td>Put them in a folder with its name: <code>opens = "agents/claude"</code> shows <code>rows/agents/claude.toml</code>. One press of <kbd>fn</kbd>, or a tap on the back button beside Esc, goes back up.</td></tr>
+      <tr><td>Know the limits</td><td>10 buttons in a row, 10 rows and a menu, and 10 rows in each folder.</td></tr>
+      <tr><td>Check it</td><td><code>fnstrip --check</code> lists the rows, what their buttons read and any mistakes; <code>fnstrip --preview</code> draws them to a picture.</td></tr>
+    </table></div>
+    <p class="muted">A script that prints <code>name=value</code> lines is all a button needs to show something. Read a row someone else made before you use it: its commands run as you.</p>
+    </details>
+
+    <details class="ref" open>
+      <summary><h3>Custom buttons</h3></summary>
+    <p class="muted">A button with <code>icon = "custom"</code> shows your own values as text and bars, with no code: it reads a file or a command's output (each second, only while the row shows), and the config lays the values out. Leave out the source for a plain text button. The <a href="#examples">example rows</a> are full of them.</p>
+    <div class="table-wrap"><table>
+      <tr><th>Setting</th><th>What it does</th></tr>
+      <tr><td><code>source</code> or <code>source_command</code></td><td>The file to read (<code>~</code> and <code>$VARIABLES</code> work), or the command to run (at most 2 seconds). JSON, or lines of <code>name=value</code>.</td></tr>
+      <tr><td><code>label</code></td><td>The text at the left: one line, or two with <code>\n</code> between them.</td></tr>
+      <tr><td><code>image</code></td><td>A picture at the left, or in the middle if there's nothing else: an emoji (<code>"😀"</code>, from the font Noto Color Emoji), or a PNG file (<code>"~/Pictures/logo.png"</code>). It can be a value too: <code>"{icon}"</code>.</td></tr>
+      <tr><td><code>bar1</code>, <code>bar2</code></td><td>A bar in the upper and lower half, from 0 to 100.</td></tr>
+      <tr><td><code>text1</code>, <code>text2</code></td><td>The text at the end of that bar, or in its place.</td></tr>
+      <tr><td><code>warn</code>, <code>alert</code></td><td>The percentage from which a bar turns amber, or red.</td></tr>
+      <tr><td><code>every</code></td><td>How long to wait between runs of the command, such as <code>"30s"</code>.</td></tr>
+      <tr><td><code>stale</code></td><td>A file older than this, such as <code>"15m"</code>, shows in grey.</td></tr>
+    </table></div>
+    <p class="muted">In the label, bars and text, <code>{name}</code> is a value (<code>{outer.inner}</code> inside JSON), <code>{name|round}</code> rounds it, and <code>{name|left}</code> is the time left until it (<code>3h 5m</code>). For example, Claude Code's usage limits (it gives them on its subscription plans):</p>
+    <pre class="code"><code>[[extras]]
+icon = "custom"
+source = "$XDG_RUNTIME_DIR/claude-status.json"
+label = "{model.display_name}"
+bar1 = "{rate_limits.five_hour.used_percentage}"
+text1 = "{rate_limits.five_hour.resets_at|left}"
+bar2 = "{rate_limits.seven_day.used_percentage}"
+text2 = "{rate_limits.seven_day.resets_at|left}"
+warn = 75
+alert = 95
+stale = "15m"</code></pre>
+    <p class="muted small">Claude Code hands these values to its status line command, which has to keep a copy in that file: <code>config/default.toml</code> (or <code>fnstrip --print-default-config</code>) has the setting, and a free disk space example. <code>fnstrip --check</code> shows what each custom button reads.</p>
     </details>
 
     <details class="ref" open>
@@ -402,7 +482,7 @@ systemctl --user restart t1-touchbar.service</code></pre>
     <div class="table-wrap"><table>
       <tr><th>You see</th><th>Try</th></tr>
       <tr><td>Anything</td><td>Run <code>fnstrip</code> in a terminal: it checks the setup and says what's missing and how to fix it. <code>fnstrip --check</code> does the same without questions, and shows your home directory as <code>~</code>, so you can paste its output into a bug report.</td></tr>
-      <tr><td>T1Bridge's own bar, not fnstrip</td><td>Check the link (<code>ls -l ~/.config/t1bridge/renderer</code>) and the log: <code>journalctl --user -u t1-touchbar.service -b</code>.</td></tr>
+      <tr id="stops"><td>T1Bridge's own bar, not fnstrip</td><td>T1Bridge starts fnstrip once, and if it exits, shows its own bar until the service restarts: <code>systemctl --user restart t1-touchbar.service</code>. fnstrip restarts itself after a crash, and its desktop provider restarts the service if it's gone altogether (each up to 3 times in half an hour). Still there? Check the link (<code>ls -l ~/.config/t1bridge/renderer</code>) and the log: <code>journalctl --user -u t1-touchbar.service -b</code>.</td></tr>
       <tr><td>A button or setting is missing</td><td>Its line has a mistake: the log names the line and says what's wrong.</td></tr>
       <tr><td>Volume or media do nothing</td><td>Set up a desktop provider: run <code>fnstrip</code> in a terminal and it offers to. Media keys need a player that supports MPRIS, which most do.</td></tr>
       <tr><td>A brightness slider moves but nothing changes</td><td>Run <code>fnstrip --check</code>: it tries both lights and says why one can't be set. Version 0.4.0 and older couldn't set the keyboard's on Debian, Ubuntu and Mint: update fnstrip.</td></tr>
@@ -410,7 +490,7 @@ systemctl --user restart t1-touchbar.service</code></pre>
       <tr><td>The bar is dark or stuck after sleep</td><td>T1Bridge doesn't support suspend yet, so fnstrip can't either. Restarting the Mac should bring the bar back.</td></tr>
       <tr><td>Holding Esc doesn't work in an app</td><td>T1Bridge sends Esc as a single tap (<a href="https://github.com/standardagents/t1bridge/issues/71">its issue</a>). In fnstrip, holding it for 3 seconds opens the About page.</td></tr>
       <tr><td><kbd>fn</kbd> doesn't change the row</td><td>If you use keyd, it may be holding on to the keyboard (<a href="https://github.com/standardagents/t1bridge/issues/55">T1Bridge's issue</a>): try with keyd stopped.</td></tr>
-      <tr><td>The camera button stays dark</td><td>It shows the picture from the webcam service in <code>contrib/t1-webcam</code>.</td></tr>
+      <tr><td>The camera button stays dark</td><td>It shows the picture from the webcam service: set up <a href="https://github.com/acmccubbin/fnstrip/tree/main/contrib/t1-webcam"><code>contrib/t1-webcam</code></a>, which also makes the camera work in browsers.</td></tr>
       <tr><td>Something else</td><td>Create <code>$XDG_RUNTIME_DIR/fnstrip-record</code>: fnstrip then logs events and keeps every frame, so you can replay what happened. Then <a href="https://github.com/acmccubbin/fnstrip/issues/new/choose">open an issue</a> with the output of <code>fnstrip --check</code>.</td></tr>
     </table></div>
     </details>
@@ -441,7 +521,7 @@ systemctl --user restart t1-touchbar.service</code></pre>
     <div class="callout warn">
       <b>Treat the config like a shell script.</b> Button commands run as you, so whoever can edit
       <code>config.toml</code> can run commands as you. Read any config you didn't write before using it,
-      including one from this page once you've changed it.
+      the example rows included.
       <p class="muted small">This page: no cookies, no analytics, no trackers, fonts served from here. The camera and mic demos stay in your browser tab.</p>
     </div>
   </section>
@@ -454,15 +534,17 @@ systemctl --user restart t1-touchbar.service</code></pre>
       <details id="other-macs"><summary>I have a T2 Intel Mac, or an M1 or M2 MacBook Pro.</summary>
         <p>Those Touch Bars work differently. Use <a href="https://github.com/AsahiLinux/tiny-dfr">tiny-dfr</a>, from the Asahi Linux project: it covers the T2 models and the Apple Silicon MacBook Pros with a Touch Bar (the 13&Prime; M1 and M2; later Macs dropped it).</p></details>
       <details><summary>Does it change how T1Bridge or Touch ID work?</summary>
-        <p>No. fnstrip replaces only the drawing part, through T1Bridge's documented renderer link. The hardware, the fingerprint sensor and its authentication stay T1Bridge's, and its own bar comes back the moment fnstrip stops.</p></details>
+        <p>No. fnstrip replaces only the drawing part, through T1Bridge's documented renderer link. The hardware, the fingerprint sensor and its authentication stay T1Bridge's, and its own bar comes back if fnstrip stops.</p></details>
       <details><summary>Can apps put their own buttons on the bar?</summary>
         <p>Not on Linux: there's no system-wide way for apps to publish Touch Bar buttons, as there is on macOS. Instead, you choose the buttons, and each one can run any command, so it can drive any app that has a command line.</p></details>
       <details><summary>Will the meters work on my Mac?</summary>
         <p>Very likely: the 2016 and 2017 Touch Bar MacBook Pros share the same kinds of parts, and fnstrip finds each sensor rather than assuming where it is. CPU, memory, disk and network come from the kernel and work everywhere. Temperature reads the CPU package sensor (<code>coretemp</code>), fans Apple's SMC (<code>applesmc</code>), and the battery the standard power-supply interface. If a sensor's driver isn't loaded, that meter stays empty, the log says which driver it looked for, and it looks again every 30 seconds. The <code>net</code> meter counts your real network devices, not the T1's own link to the Mac.</p></details>
       <details><summary>My distribution does things differently (PulseAudio, dunst, …).</summary>
         <p>The keys, sliders and meters don't depend on it. Your own buttons are shell commands, so they adapt: see <a href="#docs">fitting the commands to your setup</a> for PulseAudio, mako, dunst and SwayNC versions, and <a href="#docs">any VPN</a> for WireGuard, NetworkManager and Tailscale.</p></details>
+      <details><summary>Can I add my own buttons and rows?</summary>
+        <p>Yes, with config files only. A button can run any command and show values from any script, and a file in <code>~/.config/fnstrip/rows/</code> is a whole new row. See the <a href="#examples">rows to start from</a>, and <a href="#add-rows">how rows work</a>.</p></details>
       <details><summary>Can I add my own icons?</summary>
-        <p>Not yet: the icons come from the set shown in the builder, but the commands behind them can be anything. Icons from files are an idea for later.</p></details>
+        <p>Yes, on custom buttons: <code>image</code> takes an emoji, or a PNG picture of yours. See <a href="#docs">custom buttons</a>.</p></details>
       <details><summary>Will it hurt my battery?</summary>
         <p>Barely: about 2% of one core with the screen on and nothing playing. See <a href="#light">the numbers</a>.</p></details>
       <details><summary>Something broke. What now?</summary>
@@ -503,6 +585,7 @@ systemctl --user restart t1-touchbar.service</code></pre>
 </nav>
 
 <script src="site/fnstrip-wasm.js"></script>
+<script src="site/rows.js"></script>
 <script src="site/app.js"></script>
 </body>
 </html>

@@ -6,6 +6,7 @@ use crate::framebuffer::{FramebufferError, Rectangle, Rgb, Xrgb8888Frame};
 use crate::gesture::{DisplayContact, Gesture};
 use crate::stock_art::{self, Symbol};
 use crate::stock_labels::{self, AlphaMask};
+use crate::text::TEXT;
 use crate::theme::Theme;
 use crate::value_glyphs;
 
@@ -78,11 +79,13 @@ pub enum ExtraIcon {
     Temperature,
     /// Fan speeds (the first two fans).
     Fan,
+    /// Text and bars from a file or command, laid out in the config (see `custom`).
+    Custom,
 }
 
 impl ExtraIcon {
-    pub const NAMES: [&str; 10] = [
-        "camera", "mic", "vpn", "cpu", "mem", "disk", "net", "battery", "temp", "fan",
+    pub const NAMES: [&str; 11] = [
+        "camera", "mic", "vpn", "cpu", "mem", "disk", "net", "battery", "temp", "fan", "custom",
     ];
 
     #[must_use]
@@ -98,6 +101,7 @@ impl ExtraIcon {
             "battery" => Self::Battery,
             "temp" => Self::Temperature,
             "fan" => Self::Fan,
+            "custom" => Self::Custom,
             _ => return None,
         })
     }
@@ -136,6 +140,7 @@ impl ExtraIcon {
             },
             (Self::Temperature, _) => Symbol::Thermometer,
             (Self::Fan, _) => Symbol::Fan,
+            (Self::Custom, _) => Symbol::Lines,
         }
     }
 }
@@ -208,6 +213,8 @@ pub enum StockAction {
     MediaNext,
     /// Index into the configured extras buttons.
     Extra(u8),
+    /// The back button of a subrow: up to the row it belongs to.
+    Back,
     /// Set a level from the slider, in percent.
     SetLevel(SliderKind, u8),
 }
@@ -327,6 +334,12 @@ pub(crate) const LIVE_ICON_WIDTH: u32 = 64;
 const EXTRA_X: u32 = 194;
 const EXTRA_PITCH: u32 = 190;
 const EXTRA_WIDTH: u32 = 182;
+const EXTRA_GAP: u32 = EXTRA_PITCH - EXTRA_WIDTH;
+/// Where a subrow's buttons start: ten of them end at the bar's end.
+const SUBROW_X: u32 = ACTIVE_RIGHT - 10 * EXTRA_PITCH + EXTRA_GAP;
+const BACK_KEY: &str = "fn";
+/// The room above the back button's arrow and below its text, together.
+const BACK_MARGIN: u32 = 8;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct LaidOutControl {
@@ -341,6 +354,10 @@ pub struct StockBar {
     height: u32,
     capabilities: StockCapabilities,
     extras: [Option<ExtraIcon>; MAX_EXTRAS],
+    /// Bit `i` set: extras button `i` sits at the right end (see [`StockBar::with_sides`]).
+    right: u16,
+    /// The extras row is a subrow (see [`StockBar::with_back`]).
+    back: bool,
     function_row_first: bool,
     theme: Theme,
 }
@@ -362,6 +379,8 @@ impl StockBar {
                 height,
                 capabilities,
                 extras: [None; MAX_EXTRAS],
+                right: 0,
+                back: false,
                 function_row_first: false,
                 theme: Theme::DEFAULT,
             })
@@ -393,14 +412,73 @@ impl StockBar {
         self.theme
     }
 
-    /// The same bar with these extras buttons (left to right; extra icons are ignored).
+    /// The same bar with these extras buttons (left to right; extra icons are ignored),
+    /// each at its usual end: toggles at the left after Esc, meters and custom buttons at
+    /// the right end.
     #[must_use]
     pub fn with_extras(mut self, icons: &[ExtraIcon]) -> Self {
         self.extras = [None; MAX_EXTRAS];
-        for (slot, icon) in self.extras.iter_mut().zip(icons) {
+        self.right = 0;
+        for ((index, slot), icon) in (0..).zip(self.extras.iter_mut()).zip(icons) {
             *slot = Some(*icon);
+            if icon.is_meter() || *icon == ExtraIcon::Custom {
+                self.right |= 1 << index;
+            }
         }
         self
+    }
+
+    /// The same bar with each extras button at the end its config chose (`side`): bit `i`
+    /// set puts button `i` at the right end.
+    #[must_use]
+    pub const fn with_sides(mut self, right: u16) -> Self {
+        self.right = right;
+        self
+    }
+
+    /// The same bar with a back button between Esc and the extras buttons, for a subrow: a tap
+    /// on it, or a press of Fn, goes back up.
+    #[must_use]
+    pub const fn with_back(mut self, back: bool) -> Self {
+        self.back = back;
+        self
+    }
+
+    /// Where a subrow's back button sits: between Esc and the first button. Ten buttons leave
+    /// room for it, as a subrow's start further right.
+    #[must_use]
+    pub fn back_bounds(self) -> Option<Rectangle> {
+        let left = self.escape_right() + self.scaled_x(EXTRA_GAP);
+        let right = self.scaled_x(SUBROW_X - EXTRA_GAP);
+        (self.back && right > left).then(|| Rectangle {
+            x: left,
+            y: self.scaled_y(PLATE_Y),
+            width: right - left,
+            height: self.scaled_y(PLATE_HEIGHT).max(1),
+        })
+    }
+
+    /// The back button: an arrow over the name of the key that does the same.
+    fn draw_back(
+        self,
+        frame: &mut Xrgb8888Frame<'_>,
+        bounds: Rectangle,
+        pressed: Option<StockAction>,
+    ) -> Result<(), StockSliceError> {
+        self.draw_plate(frame, bounds, StockAction::Back, pressed)?;
+        let line = TEXT.height();
+        let Some(above) = bounds.height.checked_sub(line + BACK_MARGIN) else {
+            return Ok(()); // a bar too small for text
+        };
+        let arrow = Rectangle {
+            y: bounds.y + BACK_MARGIN / 2,
+            height: above.max(1),
+            ..bounds
+        };
+        stock_art::draw_back_arrow(frame, arrow, self.theme.label)?;
+        let x = bounds.x + bounds.width.saturating_sub(TEXT.width(BACK_KEY)) / 2;
+        TEXT.draw(frame, x, bounds.y + above, BACK_KEY, self.theme.label);
+        Ok(())
     }
 
     #[must_use]
@@ -482,6 +560,9 @@ impl StockBar {
             Layer::Extras => {
                 if contains(self.escape_bounds(), x, y) {
                     return Some(StockAction::Escape);
+                }
+                if self.back_bounds().is_some_and(|back| contains(back, x, y)) {
+                    return Some(StockAction::Back);
                 }
                 return self
                     .extra_controls()
@@ -715,6 +796,9 @@ impl StockBar {
             stock_labels::ESC,
             self.theme.label,
         )?;
+        if let Some(bounds) = self.back_bounds() {
+            self.draw_back(frame, bounds, pressed)?;
+        }
         for (index, icon, bounds) in self.extra_controls() {
             if levels.extras_live & (1 << index) != 0 {
                 continue;
@@ -755,6 +839,10 @@ impl StockBar {
             }
             let radius = self.scaled_y(PLATE_RADIUS).max(1);
             stock_art::draw_plate_corners(frame, bounds, radius, self.theme.background)?;
+            // A custom face writes its own label where the icon would go.
+            if icon == ExtraIcon::Custom {
+                continue;
+            }
             let icon_bounds = if icon.is_meter() || icon == ExtraIcon::Vpn {
                 Rectangle {
                     width: LIVE_ICON_WIDTH.min(bounds.width),
@@ -815,6 +903,15 @@ impl StockBar {
         Ok(())
     }
 
+    /// The size of every extras button's plate in this row.
+    #[must_use]
+    pub fn extra_size(self) -> (u32, u32) {
+        (
+            self.scaled_x(EXTRA_PITCH - EXTRA_GAP).max(1),
+            self.scaled_y(PLATE_HEIGHT).max(1),
+        )
+    }
+
     /// Where extras button `index` sits, if configured.
     #[must_use]
     pub fn extra_bounds(self, index: u8) -> Option<Rectangle> {
@@ -824,31 +921,35 @@ impl StockBar {
             .map(|(_, _, bounds)| bounds)
     }
 
-    /// Toggles fill from the left after Esc, meters from the right end, each in config
-    /// order.
+    /// Left-side buttons (toggles, by default) fill from the left after Esc, right-side
+    /// ones (meters and custom buttons) from the right end, each in config order.
     fn extra_controls(self) -> Vec<(u8, ExtraIcon, Rectangle)> {
-        let meters = self.extras.iter().flatten().filter(|icon| icon.is_meter());
-        let mut meter_x = ACTIVE_RIGHT - u32::try_from(meters.count()).unwrap_or(0) * EXTRA_PITCH
-            + (EXTRA_PITCH - EXTRA_WIDTH);
-        let mut toggle_x = EXTRA_X;
+        let on_right = |index: u8| self.right & (1 << index) != 0;
+        let pitch = EXTRA_PITCH;
+        let meters = (0_u8..)
+            .zip(self.extras)
+            .filter(|&(index, icon)| icon.is_some() && on_right(index));
+        let mut meter_x =
+            ACTIVE_RIGHT - u32::try_from(meters.count()).unwrap_or(0) * pitch + EXTRA_GAP;
+        let mut toggle_x = if self.back { SUBROW_X } else { EXTRA_X };
         (0_u8..)
             .zip(self.extras)
             .filter_map(|(index, icon)| {
                 let icon = icon?;
-                let slot = if icon.is_meter() {
+                let slot = if on_right(index) {
                     &mut meter_x
                 } else {
                     &mut toggle_x
                 };
                 let x = *slot;
-                *slot += EXTRA_PITCH;
+                *slot += pitch;
                 Some((
                     index,
                     icon,
                     Rectangle {
                         x: self.scaled_x(x),
                         y: self.scaled_y(PLATE_Y),
-                        width: self.scaled_x(EXTRA_WIDTH).max(1),
+                        width: self.scaled_x(pitch - EXTRA_GAP).max(1),
                         height: self.scaled_y(PLATE_HEIGHT).max(1),
                     },
                 ))
@@ -1249,6 +1350,23 @@ mod tests {
     }
 
     #[test]
+    fn ten_buttons_of_one_size_fit() {
+        let bar = StockBar::new(2_170, 60, StockCapabilities::default())
+            .unwrap()
+            .with_extras(&[ExtraIcon::Custom; MAX_EXTRAS])
+            .with_sides(0);
+        assert_eq!(bar.extra_size(), (182, 60));
+        let plates: Vec<Rectangle> = (0..).map_while(|index| bar.extra_bounds(index)).collect();
+        assert_eq!(plates.len(), MAX_EXTRAS);
+        assert!(plates[0].x >= bar.escape_right());
+        for pair in plates.windows(2) {
+            assert!(pair[0].x + pair[0].width < pair[1].x);
+        }
+        let last = plates[MAX_EXTRAS - 1];
+        assert!(last.x + last.width <= 2_170);
+    }
+
+    #[test]
     fn extras_layer_hits_extras_and_nothing_else() {
         let bar = StockBar::new(NATIVE_WIDTH, NATIVE_HEIGHT, all())
             .unwrap()
@@ -1283,6 +1401,50 @@ mod tests {
         );
         let far_right = DisplayContact::new(1, 2_100.0, 30.0).unwrap();
         assert_eq!(bar.action_at(far_right, Layer::Extras), None);
+    }
+
+    #[test]
+    fn a_subrow_has_a_back_button_beside_esc() {
+        let bar = StockBar::new(2_170, 60, StockCapabilities::default())
+            .unwrap()
+            .with_extras(&[ExtraIcon::Custom; MAX_EXTRAS]);
+        let at = |bar: StockBar, x: u32| {
+            let contact = DisplayContact::new(1, f64::from(x), 30.0).unwrap();
+            bar.action_at(contact, Layer::Extras)
+        };
+        let subrow = bar.with_back(true);
+        let back = subrow.back_bounds().expect("a back button");
+        assert!(back.width >= 90, "wide enough for a finger");
+        assert_eq!(at(subrow, back.x + back.width / 2), Some(StockAction::Back));
+        assert_eq!(at(subrow, back.x - 1), None);
+        assert_eq!(
+            at(subrow, bar.escape_right() - 1),
+            Some(StockAction::Escape)
+        );
+        assert_eq!(bar.back_bounds(), None);
+        assert_eq!(at(bar, back.x + back.width / 2), None);
+        // It never covers a button, even in a full row or one from the left.
+        for right in [u16::MAX, 0] {
+            for index in 0..10 {
+                let button = subrow.with_sides(right).extra_bounds(index).unwrap();
+                assert!(button.x >= back.x + back.width);
+                assert!(button.x + button.width <= NATIVE_WIDTH);
+            }
+        }
+    }
+
+    #[test]
+    fn a_chosen_side_moves_a_button() {
+        let bar = StockBar::new(NATIVE_WIDTH, NATIVE_HEIGHT, all())
+            .unwrap()
+            .with_extras(&[ExtraIcon::Mic, ExtraIcon::Cpu, ExtraIcon::Custom]);
+        let lefts = |bar: StockBar| [0, 1, 2].map(|index| bar.extra_bounds(index).unwrap().x);
+        let usual = lefts(bar);
+        assert!(usual[0] < usual[1] && usual[1] < usual[2], "{usual:?}");
+        assert_eq!(lefts(bar.with_sides(0b110)), usual);
+        // The meter to the left, after the mic; the mic to the right end, before the custom.
+        let moved = lefts(bar.with_sides(0b101));
+        assert_eq!(moved, [usual[1], usual[0], usual[2]]);
     }
 
     #[test]

@@ -1,0 +1,107 @@
+# Apps: a button for each one you use most. These are only a start: put your own in.
+#
+# This is for Omarchy, whose own commands know your choice of browser and editor. For other
+# distributions, and how to make a button for any app, see the end of this file.
+
+title = "Apps"
+
+[[extras]]
+# Your default browser.
+icon = "custom"
+side = "left"
+label = "Browser"
+command = "systemd-run --user --quiet --collect omarchy-launch-browser"
+
+[[extras]]
+# Your home folder; any other folder works too.
+icon = "custom"
+side = "left"
+label = "Files"
+command = 'systemd-run --user --quiet --collect xdg-open "$HOME"'
+
+[[extras]]
+icon = "custom"
+side = "left"
+label = "Terminal"
+command = "systemd-run --user --quiet --collect xdg-terminal-exec"
+
+[[extras]]
+# The one you chose in Omarchy.
+icon = "custom"
+side = "left"
+label = "Editor"
+command = "systemd-run --user --quiet --collect omarchy-launch-editor"
+
+[[extras]]
+# Spotify, or its web page if it isn't installed. If it's open already, this goes to it.
+icon = "custom"
+side = "left"
+label = "Music"
+command = "systemd-run --user --quiet --collect omarchy-launch-spotify"
+
+[[extras]]
+# Signal. If it isn't installed, Omarchy offers to.
+icon = "custom"
+side = "left"
+label = "Chat"
+command = "systemd-run --user --quiet --collect omarchy-launch-signal"
+
+[[extras]]
+# Your default mail app.
+icon = "custom"
+side = "left"
+label = "Mail"
+command = "systemd-run --user --quiet --collect xdg-open mailto:"
+
+[[extras]]
+# A web page in a window of its own. If it's open already, this goes to it.
+icon = "custom"
+side = "left"
+label = "Calendar"
+command = "systemd-run --user --quiet --collect omarchy-launch-or-focus-webapp Calendar https://calendar.google.com"
+
+# ---- A button for any app ------------------------------------------------------------------
+#
+# Copy one of these, and put in your app's name as you'd type it in a terminal. It tells you if the
+# app isn't there, where the ones above would do nothing.
+#
+# [[extras]]
+# icon = "custom"
+# side = "left"
+# label = "Photos"
+# command = "systemd-run --user --quiet --collect gimp || notify-send 'gimp is not installed'"
+#
+# To find the name: `ls /usr/share/applications` lists your apps, and the line Exec= in an app's file
+# there is what it runs (without a %U at its end). Or start it by that file's name, without .desktop:
+#
+#   command = "systemd-run --user --quiet --collect gtk-launch org.gnome.Calculator"
+#
+# Flatpak:     systemd-run --user --quiet --collect flatpak run org.gimp.GIMP     (`flatpak list`)
+# Snap:        systemd-run --user --quiet --collect snap run gimp                 (`snap list`)
+# A web page:  systemd-run --user --quiet --collect xdg-open https://example.com
+# In a terminal, such as btop:  systemd-run --user --quiet --collect xdg-terminal-exec btop
+#
+# Why systemd-run? The app then stays open when fnstrip restarts. Without systemd: setsid gimp &
+#
+# With its picture: many apps have one in /usr/share/icons/hicolor/128x128/apps, such as
+# image = "/usr/share/icons/hicolor/128x128/apps/firefox.png". It has to be a PNG; without a label,
+# it stands in the middle.
+#
+# To go to its window if it's open, and start it if not (part of the window's title or class first):
+#
+#   Omarchy:   systemd-run --user --quiet --collect omarchy-launch-or-focus gimp gimp
+#   Sway:      swaymsg '[app_id="gimp"] focus' || systemd-run --user --quiet --collect gimp
+#   X11:       wmctrl -x -a gimp || systemd-run --user --quiet --collect gimp
+#
+# ---- Other distributions -------------------------------------------------------------------
+#
+# In place of Omarchy's commands above (xdg-open follows your desktop's default apps):
+#
+#   Browser:   xdg-open https://example.com
+#   Terminal:  gnome-terminal, ptyxis (newer GNOME), konsole (KDE Plasma), xfce4-terminal, kitty, foot
+#   Editor:    gnome-text-editor, kate (KDE Plasma), code, or xdg-terminal-exec nvim
+#   Music:     spotify, rhythmbox, or xdg-open https://open.spotify.com
+#   Chat:      signal-desktop, or flatpak run org.signal.Signal
+#   Calendar:  xdg-open https://calendar.google.com, or gnome-calendar
+#
+# None of these has been tried on another distribution.

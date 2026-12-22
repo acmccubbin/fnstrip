@@ -1,0 +1,69 @@
+# Every setting there was in fnstrip 0.5.0. Never edit: see README.md.
+default_row = "function"
+startup_animation = "off"
+debug_gestures = "on"
+temperature_unit = "f"
+theme = "mono"
+
+[colors]
+background = "#123456"
+plate = "#123456"
+pressed = "#123456"
+label = "#123456"
+dim = "#123456"
+lit = "#123456"
+lit_pressed = "#123456"
+fill = "#123456"
+muted = "#123456"
+
+[[extras]]
+icon = "camera"
+command = "tap-camera"
+status = "is-camera"
+
+[[extras]]
+icon = "mic"
+command = "tap-mic"
+status = "is-mic"
+
+[[extras]]
+icon = "vpn"
+command = "tap-vpn"
+status = "is-vpn"
+interface = "if-vpn"
+
+[[extras]]
+icon = "cpu"
+command = "tap-cpu"
+status = "is-cpu"
+
+[[extras]]
+icon = "mem"
+command = "tap-mem"
+status = "is-mem"
+
+[[extras]]
+icon = "disk"
+command = "tap-disk"
+status = "is-disk"
+
+[[extras]]
+icon = "net"
+command = "tap-net"
+status = "is-net"
+interface = "if-net"
+
+[[extras]]
+icon = "battery"
+command = "tap-battery"
+status = "is-battery"
+
+[[extras]]
+icon = "temp"
+command = "tap-temp"
+status = "is-temp"
+
+[[extras]]
+icon = "fan"
+command = "tap-fan"
+status = "is-fan"

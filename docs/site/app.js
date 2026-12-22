@@ -23,18 +23,18 @@
       lit: [225, 30, 120], litPressed: [245, 80, 155], fill: [108, 108, 108], muted: [80, 80, 80], hues: 'rainbow' },
   };
   let theme = THEMES.default;
-  let fahrenheit = false; // the builder's temperature setting
+  const fahrenheit = false;
   let themeName = 'default';
   const COLOR = {};
 
-  // The builder's [colors] overrides, by config key, as [r, g, b]; on top of any theme.
+  // The [colors] overrides chosen on the page, by config key, as [r, g, b]; on top of any theme.
   const COLOR_KEYS = {
     background: 'background', plate: 'plate', pressed: 'pressed', label: 'label', dim: 'dim',
     lit: 'lit', lit_pressed: 'litPressed', fill: 'fill', muted: 'muted',
   };
   const overrides = {};
 
-  /** Theme `name`, with the builder's colour overrides unless `plain` (the gallery). */
+  /** Theme `name`, with the colour overrides unless `plain` (the gallery). */
   function applyTheme(name, plain = false) {
     themeName = THEMES[name] ? name : 'default';
     theme = { ...THEMES[themeName] };
@@ -104,50 +104,9 @@
       short: 'green with a bolt on power',
     },
   };
-  // Ready-made commands for the toggles (config/default.toml has the same examples). Each
-  // toggle starts from its first; "do not disturb" ones fit any toggle icon.
-  const DO_NOT_DISTURB = [
-    { name: 'Do not disturb (mako)', command: 'makoctl mode -t do-not-disturb', status: 'makoctl mode | grep -q do-not-disturb' },
-    { name: 'Do not disturb (dunst)', command: 'dunstctl set-paused toggle', status: 'dunstctl is-paused | grep -q true' },
-    { name: 'Do not disturb (SwayNC)', command: 'swaync-client -d', status: 'swaync-client -D | grep -q true' },
-  ];
-  const PRESETS = {
-    camera: [
-      { name: 'fnstrip webcam service', command: 'webcam toggle', status: 'systemctl --user --quiet is-active t1-webcam.service',
-        hint: 'The webcam service and its script are in contrib/t1-webcam; they also give the lit button its picture.' },
-    ],
-    mic: [
-      { name: 'Mic mute (PipeWire)', command: 'wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle', status: '! wpctl get-volume @DEFAULT_AUDIO_SOURCE@ | grep -q MUTED' },
-      { name: 'Mic mute (PulseAudio)', command: 'pactl set-source-mute @DEFAULT_SOURCE@ toggle', status: "LC_ALL=C pactl get-source-mute @DEFAULT_SOURCE@ | grep -q 'Mute: no'" },
-    ],
-    vpn: [
-      { name: 'WireGuard (wg-quick)', command: 'if [ -e /sys/class/net/wg0 ]; then wg-quick down wg0; else wg-quick up wg0; fi', status: 'test -e /sys/class/net/wg0', interface: 'wg0',
-        hint: 'wg-quick needs root, so this works only if you can run it without a password; NetworkManager can bring WireGuard up and down as you.' },
-      { name: 'NetworkManager connection', command: 'if nmcli -t -f NAME connection show --active | grep -qx Work; then nmcli connection down Work; else nmcli connection up Work; fi',
-        status: 'nmcli -t -f NAME connection show --active | grep -qx Work', interface: 'tun0',
-        hint: 'Change Work to your connection\'s name (nmcli connection show lists them). OpenVPN uses tun0; a WireGuard connection uses its own name.' },
-      { name: 'Tailscale', command: 'tailscale status >/dev/null && tailscale down || tailscale up', status: 'tailscale status >/dev/null', interface: 'tailscale0' },
-    ],
-  };
-  const presetsFor = (name) => (PRESETS[name] || []).concat(DO_NOT_DISTURB);
-  // What each toggle runs: starts as its first preset, then whatever you type.
-  const custom = Object.fromEntries(Object.keys(PRESETS).map((name) => [name, { command: PRESETS[name][0].command, status: PRESETS[name][0].status }]));
-  // The network interface the VPN's traffic graph and the net meter follow ('' = net: every
-  // network device that's up). fnstrip's own default for the VPN is wg0.
-  custom.vpn.interface = PRESETS.vpn[0].interface;
-  custom.net = { interface: '' };
-  /** Linux interface names: up to 15 characters, no spaces, slashes or colons. */
-  const validInterface = (name) => /^[^\s/:]{1,15}$/.test(name);
+  // What the toggles run here, as an example.
+  EXTRA_INFO.vpn.command = 'if [ -e /sys/class/net/wg0 ]; then wg-quick down wg0; else wg-quick up wg0; fi';
 
-  // The builder starts from the built-in default (config/default.toml), so its download
-  // works as-is; the hero bar shows every button until the builder is used.
-  let chosen = ['mic', 'cpu', 'mem', 'disk', 'net', 'battery'];
-  let builderUsed = false;
-  let keptConfig = null; // the config last kept (page start, copy or download)
-  let EXTRAS = [];
-  function layoutExtras() {
-    EXTRAS = extrasRow(chosen);
-  }
   /** The extras row for these buttons: toggles from the left after Esc, meters from the right. */
   function extrasRow(names) {
     const meterCount = names.filter((name) => EXTRA_INFO[name].kind === 'meter').length;
@@ -161,8 +120,25 @@
       return { id: name, x, w: EXTRA_WIDTH, icon: name, extra: EXTRA_INFO[name] };
     }));
   }
-  layoutExtras();
-  const SHOWCASE = extrasRow(Object.keys(EXTRA_INFO));
+  const EXTRAS = extrasRow(Object.keys(EXTRA_INFO));
+
+  // The example rows, as pictures (tools/make_row_pictures.py): the menu, the rows it lists and the
+  // ones inside those. Their buttons work as far as opening rows; the others say what they'd run.
+  const ROWS = {};
+  for (const [name, row] of Object.entries(window.FNSTRIP_ROWS ?? {})) {
+    const back = name.includes('/') ? [{ id: 'back', x: 170, w: 100, back: true }] : [];
+    const buttons = row.buttons.map((button, i) => ({ id: `row${i}`, x: button.x, w: EXTRA_WIDTH, button }));
+    ROWS[name] = Object.assign([ESC, ...back, ...buttons], { row: name, y: row.y, title: row.title });
+  }
+  const sheets = {};
+  /** The picture with every row in this theme; it loads when first asked for. */
+  function rowSheet(name) {
+    if (!sheets[name]) {
+      sheets[name] = new Image();
+      sheets[name].src = document.querySelector(`#row-sheets [data-theme="${name}"]`).dataset.src;
+    }
+    return sheets[name];
+  }
 
   // ---- State ------------------------------------------------------------------------------
 
@@ -171,10 +147,11 @@
     muted: false,
     lit: { camera: false, mic: false, vpn: false },
     extras: false,
+    row: null, // the example row on the bar, such as 'music' or 'music/radio'
     fnDown: false,
     pressed: null,
   };
-  const layout = () => (state.extras ? (builderUsed ? EXTRAS : SHOWCASE) : state.fnDown ? FUNCTION : CONTROLS);
+  const layout = () => (state.row ? ROWS[state.row] : state.extras ? EXTRAS : state.fnDown ? FUNCTION : CONTROLS);
 
   // ---- Canvas -----------------------------------------------------------------------------
 
@@ -184,7 +161,7 @@
   frame.width = W;
   frame.height = H;
   const barContext = frame.getContext('2d', { willReadFrequently: true });
-  let ctx = barContext; // where the drawing functions draw (the bar, or a builder canvas)
+  let ctx = barContext; // where the drawing functions draw (the bar, or a theme's strip)
   // Narrow screens show part of the bar at a finger-friendly size, panned along it.
   const NARROW_SCALE = 0.42; // CSS px per bar px
   let narrow = false;
@@ -202,7 +179,7 @@
   const RUST_THEMES = ['default', 'pastel', 'mono', 'rainbow']; // Theme::NAMES
   const RUST_ICONS = ['camera', 'mic', 'vpn', 'cpu', 'mem', 'disk', 'net', 'battery', 'temp', 'fan']; // ExtraIcon::NAMES
   const blankRow = new ImageData(W, H);
-  let themePlain = false; // the themes gallery: themes without the builder's colour changes
+  let themePlain = false; // the themes gallery: themes without your colour changes
   // A view straight into the drawing code's frame (no copy): used at once, before the next draw.
   const rustPixels = (pointer) => new ImageData(new Uint8ClampedArray(rust.memory.buffer, pointer, W * H * 4), W, H);
 
@@ -265,6 +242,20 @@
   const ESC_FILL_AFTER = 300;
 
   function drawRow(plates = layout()) {
+    if (plates.row) {
+      const sheet = rowSheet(themeName);
+      ctx.fillStyle = COLOR.background;
+      ctx.fillRect(0, 0, W, H);
+      if (sheet.complete && sheet.naturalWidth) ctx.drawImage(sheet, 0, plates.y, W, H, 0, 0, W, H);
+      const down = plates.find((p) => p.id === state.pressed && p.id !== 'esc');
+      if (down) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+        ctx.fillRect(down.x, 0, down.w, H);
+      }
+      // Esc is the live one, so holding it fills it up here too.
+      ctx.putImageData(renderRow(EXTRAS), 0, 0, 0, 0, ESC.w, H);
+      return;
+    }
     ctx.putImageData(renderRow(plates), 0, 0);
   }
 
@@ -281,7 +272,7 @@
     const filling = held >= ESC_FILL_AFTER;
     rust?.esc_hold(filling ? 1 : 0, filling ? Math.round(((held - ESC_FILL_AFTER) / (ESC_HOLD - ESC_FILL_AFTER)) * 1000) : 0);
     drawRow();
-    rust?.esc_hold(0, 0); // only the bar, not the builder's pictures
+    rust?.esc_hold(0, 0); // only the bar, not the themes' pictures
   }
 
   // ---- The About page: the renderer's own (src/about.rs) ------------------------------------
@@ -303,7 +294,7 @@
   }
 
   function drawAbout() {
-    if (rust) ctx.putImageData(rustPixels(rust.about(about.pressed, about.restarting ? 1 : 0, chosen.length)), 0, 0);
+    if (rust) ctx.putImageData(rustPixels(rust.about(about.pressed, about.restarting ? 1 : 0, EXTRAS.length - 1)), 0, 0);
   }
 
   function aboutAction(button) {
@@ -317,7 +308,7 @@
       setTimeout(() => {
         if (!about.restarting) return;
         closeAbout();
-        if (startup.checked) playIntro();
+        playIntro();
       }, 400);
     } else if (button === 4) {
       closeAbout();
@@ -822,6 +813,21 @@
   display.addEventListener('pointerup', release);
   display.addEventListener('pointercancel', release);
 
+  /** Shows an example row on the bar. */
+  function openRow(name) {
+    if (!ROWS[name]) return;
+    if (intro.running) stopIntro();
+    if (testScreen.running) testScreen.stop();
+    if (about.open) closeAbout();
+    Object.assign(state, { row: name, extras: false, pressed: null });
+    panTarget = 0;
+    say(name === 'menu'
+      ? '<b>the menu</b>: a button for each row you have; tap one'
+      : name.includes('/')
+        ? `<b>${ROWS[name].title}</b>, a row inside another: ‹ or fn goes back up`
+        : `<b>${ROWS[name].title}</b>: tap its buttons; fn leaves`);
+  }
+
   async function activate(p) {
     if (p.id === 'playpause' || p.id === 'previous' || p.id === 'next') {
       if (p.id === 'playpause') {
@@ -835,6 +841,16 @@
         : p.id === 'playpause' ? '<b>paused</b>' : `<b>${track}</b> is up next: tap play`);
       return;
     }
+    if (p.back) {
+      openRow(state.row.split('/')[0]);
+      return;
+    }
+    if (p.button) {
+      if (p.button.opens) openRow(p.button.opens);
+      else if (p.button.command) say(`<b>${escapeHtml(p.button.name)}</b> runs <span class="cmd">${escapeHtml(p.button.command)}</span>`);
+      else say(`<b>${escapeHtml(p.button.name)}</b>`);
+      return;
+    }
     if (!p.extra) {
       say(`<b>${p.say()}</b>`);
       return;
@@ -844,7 +860,7 @@
       return;
     }
     const on = !state.lit[p.id];
-    say(`<b>${p.id}</b> runs <span class="cmd">sh -c '${escapeHtml(custom[p.id]?.command ?? '')}'</span>`);
+    say(`<b>${p.id}</b> runs <span class="cmd">sh -c '${escapeHtml(p.extra.command ?? '')}'</span>`);
     try {
       if (p.id === 'camera') {
         if (on) await camera.start(); else camera.stop();
@@ -869,6 +885,8 @@
   let lastTap = -Infinity;
   let before = 0; // taps chained before the current press
   let chainOver = false; // the current press already did its thing
+  const FN_MENU_HOLD = 350;
+  let menuTimer;
 
   function fnPress() {
     if (state.fnDown) return;
@@ -892,14 +910,26 @@
     }
     before = now - lastTap <= FN_DOUBLE_TAP_GAP ? taps : 0;
     chainOver = false;
+    if (state.row?.includes('/')) {
+      // In a row inside another, Fn goes back up.
+      openRow(state.row.split('/')[0]);
+      chainOver = true;
+      before = 0;
+      fnDownAt = now;
+      return;
+    }
+    state.row = null;
+    // Held, a double-tap opens the menu.
+    if (before === 1) menuTimer = setTimeout(() => { chainOver = true; openRow('menu'); }, FN_MENU_HOLD);
     const wasExtras = state.extras;
     state.extras = before === 1;
-    if (state.extras && !wasExtras) say('<b>extras row</b>: it stays until the next Fn press');
+    if (state.extras && !wasExtras) say('<b>extras row</b>: it stays until the next Fn press. Double-tap and hold for the menu');
     fnDownAt = now;
   }
 
   function fnRelease() {
     if (!state.fnDown) return;
+    clearTimeout(menuTimer);
     const now = performance.now();
     state.fnDown = false;
     fnKey.classList.remove('down');
@@ -1148,246 +1178,12 @@
       if (failures > 30 && rust) fallBack(error);
     }
     present();
-    if (builderVisible) drawBuilder();
   }
 
-  // ---- The builder: pick the extras row, get the config ----------------------------------
+  // ---- Your colours: the theme and the lines for the config -----------------------------------
 
-  const palette = document.getElementById('palette');
-  const preview = document.getElementById('preview').getContext('2d');
   const configOut = document.getElementById('config');
-  const defaultRow = document.getElementById('default-row');
-  const startup = document.getElementById('startup');
-  const tiles = {};
-  let builderVisible = false;
-
-  for (const [name, info] of Object.entries(EXTRA_INFO)) {
-    const wrap = document.createElement('div');
-    wrap.className = 'tile-wrap';
-    const tile = document.createElement('button');
-    tile.type = 'button';
-    tile.className = 'tile';
-    tile.innerHTML = `<canvas width="${EXTRA_WIDTH}" height="${H}" aria-hidden="true"></canvas>`
-      + '<span class="order"></span>'
-      + `<span class="tile-title">${info.title}<span class="kind ${info.kind}">${info.kind}</span></span>`
-      + `<span class="tile-what">${info.what}</span>`;
-    tile.addEventListener('click', () => pick(name));
-    const moves = document.createElement('div');
-    moves.className = 'moves';
-    moves.innerHTML = `<button type="button" aria-label="Move ${info.title} left">&lsaquo;</button>`
-      + `<button type="button" aria-label="Move ${info.title} right">&rsaquo;</button>`;
-    const [left, right] = moves.querySelectorAll('button');
-    left.addEventListener('click', () => move(name, -1));
-    right.addEventListener('click', () => move(name, 1));
-    wrap.append(tile, moves);
-    palette.append(wrap);
-    tiles[name] = { tile, left, right, context: tile.querySelector('canvas').getContext('2d') };
-  }
-
-  function switchOff(name) {
-    if (!state.lit[name]) return;
-    if (name === 'camera') camera.stop();
-    if (name === 'mic') mic.stop();
-    state.lit[name] = false;
-  }
-
-  const isMeter = (name) => EXTRA_INFO[name].kind === 'meter';
-  /** Toggles first, then meters, each keeping its order: the config order then matches the
-   * bar left to right (the bar puts toggles on the left and meters on the right anyway). */
-  const grouped = (names) => names.filter((n) => !isMeter(n)).concat(names.filter(isMeter));
-
-  function pick(name) {
-    builderUsed = true;
-    if (chosen.includes(name)) {
-      chosen = chosen.filter((other) => other !== name);
-      switchOff(name);
-    } else if (chosen.length < MAX_EXTRAS) {
-      chosen = grouped(chosen.concat(name));
-    }
-    rebuild();
-  }
-
-  /** Moves a button one place left or right among its own kind. */
-  function move(name, step) {
-    const group = chosen.filter((n) => isMeter(n) === isMeter(name));
-    const from = group.indexOf(name);
-    const to = from + step;
-    if (from < 0 || to < 0 || to >= group.length) return;
-    builderUsed = true;
-    [group[from], group[to]] = [group[to], group[from]];
-    chosen = isMeter(name) ? chosen.filter((n) => !isMeter(n)).concat(group) : group.concat(chosen.filter(isMeter));
-    rebuild();
-  }
-
-  function rebuild() {
-    layoutExtras();
-    for (const [name, { tile, left, right }] of Object.entries(tiles)) {
-      const index = chosen.indexOf(name);
-      const group = chosen.filter((n) => isMeter(n) === isMeter(name));
-      const place = group.indexOf(name);
-      tile.setAttribute('aria-pressed', String(index >= 0));
-      tile.querySelector('.order').textContent = index >= 0 ? String(index + 1) : '';
-      left.disabled = place <= 0;
-      right.disabled = place < 0 || place >= group.length - 1;
-      tile.parentElement.classList.toggle('picked', index >= 0);
-    }
-    document.getElementById('picked').textContent = `${chosen.length} of ${MAX_EXTRAS} buttons`;
-    renderToggleEditor();
-    configOut.innerHTML = highlight(configText());
-  }
-
-  // ---- What each toggle runs ----------------------------------------------------------------
-
-  const toggleEditor = document.getElementById('toggle-editor');
-  const toggleCards = document.getElementById('toggle-cards');
-  let shownToggles = '';
-
-  /** One card per chosen toggle: a preset to start from, then its command and status. */
-  function renderToggleEditor() {
-    const toggles = chosen.filter((name) => EXTRA_INFO[name].kind === 'toggle' || name === 'net');
-    toggleEditor.hidden = toggles.length === 0;
-    if (toggles.join() === shownToggles) return; // keep typing undisturbed
-    shownToggles = toggles.join();
-    toggleCards.replaceChildren(...toggles.map((name) => (name === 'net' ? netCard() : toggleCard(name))));
-  }
-
-  /** Rows for a command box: two to five, by length (about 40 characters a line). */
-  const fitRows = (text) => Math.min(5, Math.max(2, Math.ceil(text.length / 40)));
-
-  function toggleCard(name) {
-    const card = document.createElement('fieldset');
-    card.className = 'toggle-card';
-    const legend = document.createElement('legend');
-    legend.textContent = EXTRA_INFO[name].title;
-    const select = document.createElement('select');
-    for (const [index, preset] of presetsFor(name).entries()) select.add(new Option(preset.name, String(index)));
-    select.add(new Option('Your own', 'own'));
-    const field = (label, key, placeholder) => {
-      const wrap = document.createElement('label');
-      wrap.className = 'cmd-field';
-      const text = document.createElement('span');
-      text.textContent = label;
-      // Two wrapping lines, so long commands stay readable.
-      const input = document.createElement('textarea');
-      Object.assign(input, { value: custom[name][key], placeholder, spellcheck: false, autocomplete: 'off' });
-      input.rows = fitRows(input.value);
-      input.addEventListener('input', () => { input.rows = fitRows(input.value); });
-      input.setAttribute('autocapitalize', 'off');
-      wrap.append(text, input);
-      return [wrap, input];
-    };
-    const [commandField, command] = field('command (runs on tap)', 'command', 'any shell command');
-    const [statusField, status] = field('status (exit 0 = lit)', 'status', 'optional: a command that succeeds while it\'s on');
-    const [interfaceField, iface] = name === 'vpn' ? interfaceInput('interface (its traffic graph)', 'vpn', 'wg0') : [null, null];
-    if (iface) iface.addEventListener('input', () => update());
-    const note = document.createElement('p');
-    note.className = 'cmd-note';
-    const update = () => {
-      const presets = presetsFor(name);
-      const index = presets.findIndex((p) => p.command === custom[name].command && p.status === custom[name].status);
-      select.value = index >= 0 ? String(index) : 'own';
-      const notes = [];
-      if (index >= 0 && presets[index].hint) notes.push(presets[index].hint);
-      if (!custom[name].command.trim()) notes.push('No command: tapping does nothing.');
-      if (!custom[name].status.trim()) notes.push('No status: the button is never lit.');
-      if (iface && iface.value.trim() && !validInterface(iface.value.trim())) notes.push(INTERFACE_HINT);
-      note.textContent = notes.join(' ');
-      note.hidden = notes.length === 0;
-      configOut.innerHTML = highlight(configText());
-    };
-    select.addEventListener('change', () => {
-      if (select.value === 'own') return;
-      const preset = presetsFor(name)[Number(select.value)];
-      custom[name] = { command: preset.command, status: preset.status };
-      command.value = preset.command;
-      status.value = preset.status;
-      if (iface && preset.interface) {
-        custom.vpn.interface = preset.interface;
-        iface.value = preset.interface;
-      }
-      command.rows = fitRows(command.value);
-      status.rows = fitRows(status.value);
-      update();
-    });
-    command.addEventListener('input', () => { custom[name].command = command.value; update(); });
-    status.addEventListener('input', () => { custom[name].status = status.value; update(); });
-    const top = document.createElement('label');
-    top.className = 'cmd-preset';
-    top.append('Start from ', select);
-    card.append(legend, top, commandField, statusField, ...(interfaceField ? [interfaceField] : []), note);
-    update();
-    return card;
-  }
-
-  const INTERFACE_HINT = 'Interface names are up to 15 characters, with no spaces, slashes or colons; ip link lists yours.';
-
-  /** A one-line box for a network interface name, kept in custom[name].interface. */
-  function interfaceInput(label, name, placeholder) {
-    const wrap = document.createElement('label');
-    wrap.className = 'cmd-field';
-    const text = document.createElement('span');
-    text.textContent = label;
-    const input = document.createElement('input');
-    Object.assign(input, { type: 'text', value: custom[name].interface, placeholder, spellcheck: false, autocomplete: 'off' });
-    input.setAttribute('autocapitalize', 'off');
-    input.addEventListener('input', () => { custom[name].interface = input.value; });
-    wrap.append(text, input);
-    return [wrap, input];
-  }
-
-  /** The net meter: every network device that's up, or the one interface you name. */
-  function netCard() {
-    const card = document.createElement('fieldset');
-    card.className = 'toggle-card';
-    const legend = document.createElement('legend');
-    legend.textContent = 'Network';
-    const about = document.createElement('p');
-    about.className = 'cmd-about';
-    about.textContent = 'Leave it empty to count every network device that\'s up (Wi-Fi, USB Ethernet, …), or name one to graph only that.';
-    const [field, input] = interfaceInput('interface', 'net', 'all devices that are up');
-    const note = document.createElement('p');
-    note.className = 'cmd-note';
-    const update = () => {
-      const value = input.value.trim();
-      note.hidden = !value || validInterface(value);
-      note.textContent = INTERFACE_HINT;
-      configOut.innerHTML = highlight(configText());
-    };
-    input.addEventListener('input', update);
-    card.append(legend, about, field, note);
-    update();
-    return card;
-  }
-
-  document.getElementById('pick-all').addEventListener('click', () => {
-    builderUsed = true;
-    chosen = grouped(chosen.concat(Object.keys(EXTRA_INFO).filter((n) => !chosen.includes(n))));
-    rebuild();
-  });
-  // Starting layouts, one click each.
-  const STARTERS = {
-    default: ['mic', 'cpu', 'mem', 'disk', 'net', 'battery'],
-    simple: ['mic', 'cpu', 'mem', 'battery'],
-    meters: ['cpu', 'temp', 'fan', 'mem', 'disk', 'net', 'battery'],
-  };
-  for (const button of document.querySelectorAll('.starter')) {
-    button.addEventListener('click', () => {
-      builderUsed = true;
-      const names = STARTERS[button.dataset.starter];
-      chosen.filter((name) => !names.includes(name)).forEach(switchOff);
-      chosen = grouped(names.slice());
-      rebuild();
-      say(`<b>${button.textContent} layout</b>: double-tap fn to see it on the bar`);
-    });
-  }
-  document.getElementById('pick-none').addEventListener('click', () => {
-    builderUsed = true;
-    chosen.forEach(switchOff);
-    chosen = [];
-    rebuild();
-  });
-  defaultRow.addEventListener('change', rebuild);
-  startup.addEventListener('change', rebuild);
+  const rebuild = () => { configOut.innerHTML = highlight(configText()); };
 
   // ---- Fine-tune colours: [colors] overrides on top of the theme -----------------------------
 
@@ -1449,7 +1245,7 @@
     document.getElementById('colors-reset').hidden = count === 0;
   }
 
-  // Theme pickers: chips under the bar and the builder's select, kept in step.
+  // Theme pickers: chips under the bar and the select below, kept in step.
   const themeSelect = document.getElementById('theme');
   const skins = document.getElementById('skins');
   const chips = {};
@@ -1481,7 +1277,7 @@
     gallery[name] = item;
   }
   // Each theme's controls row, and its extras row with every button (the VPN lit).
-  const galleryExtras = SHOWCASE;
+  const galleryExtras = EXTRAS;
   function drawGallery() {
     const shown = themeName;
     const playing = music.playing;
@@ -1526,54 +1322,14 @@
     if (announce) say(`<b>theme = "${themeName}"</b> in the config. Double-tap fn (or <kbd>F</kbd>) to see it on your buttons and meters too.`);
   }
   themeSelect.addEventListener('change', () => setTheme(themeSelect.value));
-  const unitSelect = document.getElementById('temperature-unit');
-  unitSelect.addEventListener('change', () => {
-    fahrenheit = unitSelect.value === 'f';
-    rust?.fahrenheit(fahrenheit ? 1 : 0);
-    rebuild();
-  });
-
-  /** A TOML string fnstrip's parser reads back exactly: "basic" (with \\" \\\\ \\n \\t escapes) unless a
-   *  'literal' one avoids escapes (no ' and no line breaks or tabs). */
-  function tomlString(value) {
-    if (!/["\\\n\t]/.test(value)) return `"${value}"`;
-    if (!/['\n\t]/.test(value)) return `'${value}'`;
-    return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\t/g, '\\t')}"`;
-  }
+  /** The lines that give the bar this look. */
   function configText() {
-    const lines = [
-      '# fnstrip config, made with the builder on the fnstrip page.',
-      '# Save as ~/.config/fnstrip/config.toml. fnstrip notices, and its About page offers',
-      '# Restart to apply it (or run: fnstrip --restart).',
-      '# Every setting is described in config/default.toml.',
-      '',
-      `default_row = "${defaultRow.value}"`,
-      `startup_animation = "${startup.checked ? 'on' : 'off'}"`,
-      `theme = "${themeName}"   # ${Object.keys(THEMES).join(', ')}`,
-      `temperature_unit = "${fahrenheit ? 'f' : 'c'}"`,
-    ];
+    const lines = [`theme = "${themeName}"`];
     const changed = Object.keys(COLOR_KEYS).filter((key) => overrides[key]);
     if (changed.length) {
-      lines.push('', `# Colours changed on top of the ${themeName} theme.`, '[colors]');
+      lines.push('', '[colors]');
       for (const key of changed) lines.push(`${key} = "${toHex(overrides[key])}"`);
     }
-    for (const name of chosen) {
-      const info = EXTRA_INFO[name];
-      lines.push('', '[[extras]]');
-      if (info.kind === 'toggle') {
-        const { command, status } = custom[name];
-        const preset = presetsFor(name).find((p) => p.command === command && p.status === status);
-        if (preset) lines.push(`# ${preset.name}`);
-        lines.push(`icon    = "${name}"`, `command = ${tomlString(command)}`);
-        if (status.trim()) lines.push(`status  = ${tomlString(status)}`);
-        else lines.push('# No status command: the button is never lit.');
-        if (name === 'vpn' && custom.vpn.interface.trim()) lines.push(`interface = ${tomlString(custom.vpn.interface.trim())}   # its traffic graph`);
-      } else {
-        lines.push(`icon = "${name}"   # ${info.short}`);
-        if (name === 'net' && custom.net.interface.trim()) lines.push(`interface = ${tomlString(custom.net.interface.trim())}`);
-      }
-    }
-    if (!chosen.length) lines.push('', '# No [[extras]]: the extras row shows just Esc.');
     return `${lines.join('\n')}\n`;
   }
 
@@ -1581,7 +1337,7 @@
   function highlight(text) {
     return text.split('\n').map((line) => {
       if (line.startsWith('#')) return `<span class="c">${escapeHtml(line)}</span>`;
-      if (line.startsWith('[[')) return `<span class="h">${escapeHtml(line)}</span>`;
+      if (line.startsWith('[')) return `<span class="h">${escapeHtml(line)}</span>`;
       const match = line.match(/^(\w+)(\s*=\s*)("[^"]*"|'[^']*')(.*)$/);
       if (!match) return escapeHtml(line);
       const [, key, equals, value, rest] = match;
@@ -1610,110 +1366,7 @@
     }
   }
   const copyButton = document.getElementById('copy');
-  copyButton.addEventListener('click', () => {
-    copyText(configText(), copyButton, configOut);
-    keptConfig = configText(); // copied: nothing to lose by leaving
-  });
-  document.getElementById('download').addEventListener('click', (event) => {
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(new Blob([configText()], { type: 'application/toml' }));
-    link.download = 'config.toml';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-    flash(event.currentTarget, 'Saved');
-    keptConfig = configText(); // downloaded: nothing to lose by leaving
-  });
-
-  /** The preview row and the tiles' faces, drawn with the bar's own code. */
-  // Drag a button along the preview row to reorder it (among its own kind).
-  const previewCanvas = document.getElementById('preview');
-  let drag = null; // { name, grab: finger x minus plate x, x: plate x now }
-  const previewX = (event) => {
-    const rect = previewCanvas.getBoundingClientRect();
-    return ((event.clientX - rect.left) / rect.width) * W;
-  };
-  previewCanvas.addEventListener('pointerdown', (event) => {
-    const x = previewX(event);
-    const plate = EXTRAS.find((p) => p.extra && x >= p.x && x < p.x + p.w);
-    if (!plate) return;
-    previewCanvas.setPointerCapture(event.pointerId);
-    previewCanvas.classList.add('dragging');
-    drag = { name: plate.id, grab: x - plate.x, x: plate.x };
-  });
-  previewCanvas.addEventListener('pointermove', (event) => {
-    const x = previewX(event);
-    if (!drag) {
-      previewCanvas.style.cursor = EXTRAS.some((p) => p.extra && x >= p.x && x < p.x + p.w) ? 'grab' : '';
-      return;
-    }
-    // Keep the plate within its own kind's stretch of the row.
-    const slots = EXTRAS.filter((p) => p.extra && isMeter(p.id) === isMeter(drag.name));
-    drag.x = Math.min(Math.max(x - drag.grab, slots[0].x), slots[slots.length - 1].x);
-    // The slot whose centre is nearest the dragged plate's centre is where it goes.
-    const centre = drag.x + EXTRA_WIDTH / 2;
-    const nearest = slots.reduce((best, p, i) => (
-      Math.abs(p.x + EXTRA_WIDTH / 2 - centre) < Math.abs(slots[best].x + EXTRA_WIDTH / 2 - centre) ? i : best), 0);
-    const from = slots.findIndex((p) => p.id === drag.name);
-    if (nearest !== from) move(drag.name, nearest - from > 0 ? 1 : -1);
-  });
-  const endDrag = () => {
-    if (drag) say(`<b>${EXTRA_INFO[drag.name].title}</b> moved: the config below follows`);
-    drag = null;
-    previewCanvas.classList.remove('dragging');
-  };
-  previewCanvas.addEventListener('pointerup', endDrag);
-  previewCanvas.addEventListener('pointercancel', endDrag);
-
-  let tilesDrawn = -Infinity;
-  const lifted = Object.assign(document.createElement('canvas'), { width: EXTRA_WIDTH, height: H });
-  function drawBuilder() {
-    try {
-      ctx = preview;
-      if (drag) {
-        // The row with the dragged button's place empty, then the button lifted, under the finger.
-        const p = EXTRAS.find((plate) => plate.id === drag.name);
-        const row = renderRow(EXTRAS);
-        ctx.putImageData(row, 0, 0);
-        ctx.fillStyle = COLOR.background;
-        ctx.fillRect(p.x, 0, p.w, H);
-        // The lifted button, cut into its own canvas so it can cast a glow.
-        lifted.getContext('2d').putImageData(row, -p.x, 0, p.x, 0, p.w, H);
-        ctx.save();
-        ctx.shadowColor = 'rgba(0, 199, 255, 0.8)';
-        ctx.shadowBlur = 14;
-        ctx.drawImage(lifted, drag.x, 0);
-        ctx.restore();
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(drag.x + 1, 1, EXTRA_WIDTH - 2, H - 2, RADIUS);
-        else ctx.rect(drag.x + 1, 1, EXTRA_WIDTH - 2, H - 2);
-        ctx.stroke();
-      } else {
-        drawRow(EXTRAS);
-      }
-      // The palette's tiles: each button cut from the whole row (toggles lit). Redrawn four
-      // times a second (the meters' rate), or at once while the camera or mic is live.
-      const now = performance.now();
-      if (now - tilesDrawn < 250 && !camera.ready && !mic.ready) return;
-      tilesDrawn = now;
-      const row = renderRow(SHOWCASE, true);
-      for (const [name, { context }] of Object.entries(tiles)) {
-        const p = SHOWCASE.find((plate) => plate.id === name);
-        context.putImageData(row, -p.x, 0, p.x, 0, EXTRA_WIDTH, H);
-      }
-    } finally {
-      ctx = barContext;
-    }
-  }
-  new IntersectionObserver((entries) => {
-    builderVisible = entries.some((entry) => entry.isIntersecting);
-  }).observe(document.getElementById('build-body'));
-  // Phones: the builder is folded away until asked for.
-  document.getElementById('build-open').addEventListener('click', (event) => {
-    document.getElementById('configure').classList.add('open');
-    event.currentTarget.setAttribute('aria-expanded', 'true');
-  });
+  copyButton.addEventListener('click', () => copyText(configText(), copyButton, configOut));
   rebuild();
 
   applyLevels();
@@ -1723,26 +1376,31 @@
   // startup animation at 0.8 s, ?lit=vpn lights that toggle.
   const params = new URLSearchParams(location.search);
   if (params.get('row') === 'extras') state.extras = true;
+  if (ROWS[params.get('row')]) state.row = params.get('row');
   if (params.get('row') === 'function') state.fnDown = true;
   setTheme(params.get('theme') || 'default');
-  // The config as the page started; leaving with a different one (not yet copied or
-  // downloaded) asks first, so a row you've been trying out isn't lost by accident.
-  keptConfig = configText();
-  window.addEventListener('beforeunload', (event) => {
-    if (configText() === keptConfig) return;
-    event.preventDefault();
-    event.returnValue = '';
-  });
-  // "Try it on the bar": back up to the bar, showing your extras row.
+  // The menu's button under the bar, and "Try it" on each picture of a row.
+  document.getElementById('open-menu').addEventListener('click', () => openRow('menu'));
+  for (const image of document.querySelectorAll('#examples img')) {
+    const name = image.getAttribute('src').match(/([\w-]+)\.png$/)[1].replace('-', '/');
+    if (!ROWS[name]) continue;
+    const button = Object.assign(document.createElement('button'), { type: 'button', className: 'link try-it-row', textContent: 'Try it on the bar' });
+    const show = () => {
+      openRow(name);
+      display.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    };
+    button.addEventListener('click', show);
+    image.addEventListener('click', show);
+    image.closest('.bezel').nextElementSibling.append(' · ', button);
+  }
+  // "See it on the bar": back up to the bar, showing the buttons.
   for (const button of document.querySelectorAll('.try-it')) {
     button.addEventListener('click', () => {
-      builderUsed = true;
       if (testScreen.running) testScreen.stop();
-      state.extras = chosen.length > 0;
+      state.extras = true;
+      state.row = null;
       display.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      say(state.extras
-        ? '<b>your extras row</b>: tap your buttons, press fn to go back to the controls'
-        : '<b>no extras picked</b>: pick some buttons in the builder below');
+      say('<b>your colours</b> on the buttons and meters; press fn for the controls');
     });
   }
   // ?levels=35,50,30 sets brightness, keyboard and volume (for screenshots and tests).

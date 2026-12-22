@@ -1,0 +1,105 @@
+# Focus: a 25-minute timer, breaks, and how many you've finished, today and this week.
+#
+# Put timer.sh in the same folder as this file.
+
+title = "Focus"
+
+[[extras]]
+# Do not disturb. This is for Omarchy; 01-meetings.toml has the lines for
+# other desktops.
+icon = "custom"
+side = "left"
+label = "Do not\ndisturb"
+command = "omarchy-toggle-notification-silencing"
+status = "test $(omarchy-shell notifications isDnd) = on"
+
+[[extras]]
+# Keeps the screen on and unlocked. This is Omarchy's Stay Awake (the cup in its bar), which
+# lasts until you turn it off. 01-meetings.toml has the lines for other desktops.
+icon = "custom"
+side = "left"
+label = "Keep\nawake"
+command = "omarchy-toggle-idle"
+status = "test -e ~/.local/state/omarchy/indicators/stay-awake"
+
+[[extras]]
+# A tap starts it, pauses it and goes on again; it's lit while it runs. A notification says when
+# it is over. For another length, change it here twice, and in the Reset button.
+icon = "custom"
+label = "{icon}\nFocus"
+source_command = "sh ~/.config/fnstrip/rows/timer.sh focus 25"
+bar1 = "{used}"
+text1 = "{left}"
+command = "sh ~/.config/fnstrip/rows/timer.sh focus 25 play 'Focus time is over: take a break'"
+status = "test -e $XDG_RUNTIME_DIR/fnstrip-timer-focus"
+warn = 80
+alert = 95
+
+[[extras]]
+# A short break, and a long one.
+icon = "custom"
+label = "{icon}\nShort"
+source_command = "sh ~/.config/fnstrip/rows/timer.sh break 5"
+bar1 = "{used}"
+text1 = "{left}"
+command = "sh ~/.config/fnstrip/rows/timer.sh break 5 play 'Back to it'"
+status = "test -e $XDG_RUNTIME_DIR/fnstrip-timer-break"
+warn = 80
+alert = 95
+
+[[extras]]
+icon = "custom"
+label = "{icon}\nLong"
+source_command = "sh ~/.config/fnstrip/rows/timer.sh long-break 15"
+bar1 = "{used}"
+text1 = "{left}"
+command = "sh ~/.config/fnstrip/rows/timer.sh long-break 15 play 'Back to it'"
+status = "test -e $XDG_RUNTIME_DIR/fnstrip-timer-long-break"
+warn = 80
+alert = 95
+
+[[extras]]
+# All three.
+icon = "custom"
+label = "Reset\ntimers"
+command = "sh ~/.config/fnstrip/rows/timer.sh focus 25 reset; sh ~/.config/fnstrip/rows/timer.sh break 5 reset; sh ~/.config/fnstrip/rows/timer.sh long-break 15 reset"
+
+[[extras]]
+# How many focus timers you finished today, and how long that was. A tap changes it to this week
+# (from Monday), and back. One you reset before its end doesn't count.
+icon = "custom"
+label = "{view}"
+source_command = "sh ~/.config/fnstrip/rows/timer.sh focus done"
+text1 = "{done} done"
+text2 = "{time}"
+command = "sh ~/.config/fnstrip/rows/timer.sh focus view"
+
+[[extras]]
+# Three more timers, to set as you like: focus/01-timers.toml.
+icon = "custom"
+label = "Timers ›"
+opens = "focus/timers"
+
+# ---- Make it yours -------------------------------------------------------------------------
+#
+# Another rhythm, such as 50 minutes and a 10-minute break: change 25 or 5 wherever it follows
+# timer.sh, and in the Reset button.
+#
+# Do not disturb doesn't hide the end of a timer: it's an urgent notification, which Omarchy, GNOME
+# and KDE Plasma let through. It stays until you close it. For a quieter one, or a sound as well,
+# see the top of timer.sh. With mako, dunst or SwayNC, your own rules decide.
+#
+# To turn do not disturb on whenever you start or continue a focus timer, add this to the end of its
+# command, inside the quotes. It's for Omarchy, and you turn it off yourself:
+#
+#   ; test -e $XDG_RUNTIME_DIR/fnstrip-timer-focus && omarchy-shell notifications setDnd on
+#
+# Something else to count, such as "Writing" or a client: copy the Focus and Today buttons, and put
+# a name of your own (letters and dashes) in place of focus, in every line. This row has room for
+# two more. They're all written down in ~/.local/state/fnstrip/timers, a line for each.
+#
+# ---- Other distributions -------------------------------------------------------------------
+#
+# The timers work on any desktop that has systemd and notify-send (libnotify): Ubuntu, Fedora,
+# Debian, Arch, openSUSE, Mint. Without systemd (Void, Alpine, Artix, Devuan), the bar shows them, but
+# nothing tells you when one is over. Only Omarchy has been tried.

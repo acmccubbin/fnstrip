@@ -4,8 +4,12 @@ A customizable Touch Bar renderer for T1 MacBook Pros running Linux with
 [T1Bridge](https://github.com/standardagents/t1bridge). It replaces T1Bridge's built-in
 renderer through T1Bridge's documented renderer selection, as an ordinary user process.
 
+You get Esc, the F-keys, sliders, media keys and live meters, and as many rows of your own buttons as you
+like: music, weather, timers, screenshots, lights. Each row is a small text file. Copy some in,
+[play with them](#make-it-yours), and keep what you like.
+
 **Project page: [mccubbin.info/fnstrip](https://www.mccubbin.info/fnstrip/)**: try the bar in
-your browser (it runs fnstrip's own drawing code), and build your config with a live preview.
+your browser (it runs fnstrip's own drawing code), with the rows you can add, and choose your colours.
 
 Not affiliated with or endorsed by Apple or the T1Bridge project. "Touch Bar" is a trademark
 of Apple Inc.
@@ -31,7 +35,10 @@ see [tiny-dfr](https://github.com/AsahiLinux/tiny-dfr) from the Asahi Linux proj
 - **Extras row:** double-tap Fn; it stays until the next Fn press. Esc, your own toggle
   buttons, and live CPU, memory, disk and network graphs, CPU temperature, fan speeds
   and a battery gauge (with a bolt while on power, and the time to empty or full). A lit mic button shows a spectrum,
-  a lit camera button its picture, and a lit VPN button its traffic.
+  a lit camera button its picture, and a lit VPN button its traffic. Custom buttons show your
+  own values as text and bars, from a file or a command (such as Claude Code's usage limits).
+- **Your own rows:** a file in a folder is another row, with a menu to switch between them. See
+  [Make it yours](#make-it-yours).
 - **About page:** hold Esc for 3 seconds, on any row (it fills up from the bottom as you hold). It shows the version, and
   whether your config has a mistake or has changed since fnstrip started, and has the tools:
   **Restart** (reads the config again, and runs a newly installed fnstrip; with the startup
@@ -48,7 +55,7 @@ see [tiny-dfr](https://github.com/AsahiLinux/tiny-dfr) from the Asahi Linux proj
 - PipeWire tools (`pw-record`, `wpctl`) for the mic button and spectrum.
 - A T1Bridge desktop provider for volume, mute and media. T1Bridge doesn't ship one;
   `contrib/desktop-provider` has a small generic one (needs `wpctl` and `busctl`).
-- Optional: `ffmpeg`, for the camera (see `contrib/t1-webcam`).
+- Optional: `ffmpeg`, for the camera (see [`contrib/t1-webcam`](contrib/t1-webcam/README.md)).
 
 ## Install
 
@@ -80,11 +87,137 @@ uses `sudo`: packages and kernel modules it can't find are printed as commands f
 for Arch, Debian/Ubuntu and Fedora. Run `fnstrip` again any time to check; `fnstrip --check`
 gives the same report without questions, and exits 1 if something's wrong.
 
-If fnstrip can't start or exits, T1Bridge's launcher falls back to its built-in renderer.
+Next: [make it yours](#make-it-yours). To do these steps yourself, see [Install by hand](#install-by-hand).
 
-### By hand
+If fnstrip can't start or exits, T1Bridge's launcher falls back to its built-in renderer; see
+[If fnstrip stops](#if-fnstrip-stops).
 
-The same steps, if you'd rather:
+## Make it yours
+
+**Your bar is a folder of small text files.** `~/.config/fnstrip/config.toml` has the settings and your
+first row of buttons, and each file in `~/.config/fnstrip/rows/` is one more row. There's nothing to compile
+and no app to learn, so the way to get to know it is to play:
+
+1. **Back it up.** Copy the folder. That's your whole setup.
+2. **Drop new files in:** the [examples](examples/rows), or a row from someone else.
+3. **Tweak them live.** Change a line, save, tap **Restart** on the bar, look. Repeat.
+4. **Keep the good bits.** Copy the buttons you like into files of your own, and delete the rest.
+
+You can't break much: a mistake costs only its own line, `fnstrip --check` says which one, and your backup is
+right there.
+
+### Start with all the examples
+
+There are 10 rows, from meetings and music to weather, timers, screenshots and lights, with more in their
+folders, and a menu to switch between them. The [project page](https://www.mccubbin.info/fnstrip/) lets you
+try them in your browser first. To get them all:
+
+```sh
+# Keep a copy of your config
+cp -a ~/.config/fnstrip ~/fnstrip-backup
+
+# Get the examples, without replacing any file of yours
+curl -L https://github.com/acmccubbin/fnstrip/archive/refs/heads/main.tar.gz | tar xz
+mkdir -p ~/.config/fnstrip/rows
+cp -rn fnstrip-main/examples/rows/. ~/.config/fnstrip/rows/
+```
+
+- **Restart.** fnstrip notices the new files, and its About page opens on the bar. Tap **Restart** there.
+- **Look around.** Double-tap Fn and hold for the menu, and tap a row.
+- **Change something.** Open a file in `~/.config/fnstrip/rows/` in any editor: it says what its lines do.
+  Save, and tap Restart again.
+- **Make it your own.** Copy the `[[extras]]` blocks you like into a file of yours, such as `01-mine.toml`,
+  and delete the files you don't need. The menu follows.
+
+If something looks empty, `fnstrip --check` says which button, and why: often it's a program you don't
+have. These rows run commands as you, and some look things up on the internet while they show, such as
+the weather.
+
+To put everything back as it was:
+
+```sh
+rm -r ~/.config/fnstrip && mv ~/fnstrip-backup ~/.config/fnstrip
+```
+
+### How rows work
+
+- **fnstrip notices** files you add, change or delete: the About page opens to say so, and
+  **Restart** there applies it.
+- **Double-tap Fn and hold** for the menu, with a button for each row (it needs `00-menu.toml`, which is among
+  the examples). It stays until you tap a row, or press Fn.
+- **Double-tap Fn quickly** for your extras row, the one in `config.toml`.
+- **Press Fn once** to go back: from a row inside another to the one above, and from any other to the controls.
+- **No menu?** Without `00-menu.toml`, each quick double-tap shows the next row, in the order of the files'
+  names.
+- **Any button can open a row:** `opens = "music"` shows `rows/02-music.toml`.
+- **A row can have rows of its own,** in a folder with its name: `opens = "music/radio"` shows
+  `rows/music/01-radio.toml`. The back button beside Esc goes back up too.
+- **Anything can be a button:** a script that prints `name=value` lines or JSON is all a custom
+  button needs. [`examples/rows/README.md`](examples/rows/README.md) shows how to make one.
+- `fnstrip --check` lists the rows, what their buttons read and any mistakes;
+  `fnstrip --preview` draws them.
+
+## Configure
+
+The settings, in more detail. If you have no config yet, copy `config/default.toml` to `~/.config/fnstrip/config.toml` (or
+`fnstrip --print-default-config > ~/.config/fnstrip/config.toml`); its comments describe every
+setting. Restart `t1-touchbar.service` to apply. A mistake costs only its own line: it's
+logged with its line number to `journalctl --user -u t1-touchbar.service` and skipped, and the
+rest applies. Settings are only ever added, so your config keeps working on newer versions.
+
+The VPN button works with any VPN (fnstrip reads no output from it): `command` toggles it,
+`status` lights the button while it exits 0, and `interface` names the tunnel for the traffic
+graph. `config/default.toml` has WireGuard, NetworkManager and Tailscale examples, and common
+swaps for setups other than PipeWire and mako (PulseAudio, dunst, SwayNC).
+
+Custom buttons (`icon = "custom"`) need no code either: `source` (a file) or `source_command`
+gives the values, as JSON or `name=value` lines, and `label`, `bar1`, `text1`, `bar2` and
+`text2` lay them out, with `{name}` for a value. `image` adds an emoji or a PNG picture. Bars can turn amber and red (`warn`, `alert`),
+and old values grey (`stale`). `config/default.toml` explains them, with free disk space and
+Claude Code's usage as examples; `fnstrip --check` shows what each one reads.
+
+Meters and custom buttons are buttons too: give one a `command` to run when tapped (a system
+monitor, say). `side = "left"` or `"right"` moves any button to the other end of the row.
+`at_login` is a command to run once after each login, such as one that turns the mic on.
+
+The meters find their sensors rather than assuming paths: CPU, memory, disk and network from
+the kernel, temperature from `coretemp`, fans from `applesmc`, the battery from the standard
+power-supply interface. A meter whose driver isn't loaded stays empty and says so in the log.
+
+To see a config before using it, `fnstrip --preview [config.toml]` draws its rows into
+`fnstrip-preview.png` (`-o` names another file), with fnstrip's own drawing code and no Touch
+Bar needed. `fnstrip --check config.toml` lists its mistakes by line.
+
+Temperatures show in °C; `temperature_unit = "f"` shows °F.
+
+Themes: `theme = "pastel"`, `"mono"` or `"rainbow"` (or the default) colours the whole bar,
+meters and spectra included, and a `[colors]` section changes any single colour on top, as
+`"#rrggbb"`. The [project page](https://www.mccubbin.info/fnstrip/#themes) shows them all.
+
+Button commands run with `sh -c` as you, so treat this file like a shell script: whoever can
+edit it can run commands as you. (`--check` and `--preview` don't run the `source_command` of a
+config file you name, only of your own.) Read any config you didn't write (the
+example rows included) before you use it.
+
+## If fnstrip stops
+
+T1Bridge starts a renderer once. If it exits, T1Bridge draws its own bar until
+`t1-touchbar.service` restarts: it doesn't try the renderer again. So fnstrip does what it can
+itself:
+
+- After a crash it restarts in place, up to 3 times in half an hour, and T1Bridge doesn't notice.
+- If it's gone anyway (killed, or crashing again and again), its desktop provider restarts the
+  service after 10 seconds, also up to 3 times in half an hour, and a notification says so.
+  This needs the provider from `contrib/desktop-provider`, at the version in this release:
+  `fnstrip --check` says if yours is older. With another provider, you restart it yourself.
+- `fnstrip` in a terminal says when it's set but not running, and offers the restart.
+
+By hand: `systemctl --user restart t1-touchbar.service`. Why it stopped is in
+`journalctl --user -u t1-touchbar.service -b`.
+
+## Install by hand
+
+The steps that `fnstrip` offers to do for you, if you'd rather do them yourself:
 
 ```sh
 install -Dm755 target/release/fnstrip ~/.local/bin/fnstrip
@@ -114,37 +247,6 @@ To go back to the built-in renderer:
 rm ~/.config/t1bridge/renderer
 systemctl --user restart t1-touchbar.service
 ```
-
-## Configure
-
-Copy `config/default.toml` to `~/.config/fnstrip/config.toml` (or
-`fnstrip --print-default-config > ~/.config/fnstrip/config.toml`); its comments describe every
-setting. Restart `t1-touchbar.service` to apply. A mistake costs only its own line: it's
-logged with its line number to `journalctl --user -u t1-touchbar.service` and skipped, and the
-rest applies. Settings are only ever added, so your config keeps working on newer versions.
-
-The VPN button works with any VPN (fnstrip reads no output from it): `command` toggles it,
-`status` lights the button while it exits 0, and `interface` names the tunnel for the traffic
-graph. `config/default.toml` has WireGuard, NetworkManager and Tailscale examples, and common
-swaps for setups other than PipeWire and mako (PulseAudio, dunst, SwayNC).
-
-The meters find their sensors rather than assuming paths: CPU, memory, disk and network from
-the kernel, temperature from `coretemp`, fans from `applesmc`, the battery from the standard
-power-supply interface. A meter whose driver isn't loaded stays empty and says so in the log.
-
-To see a config before using it, `fnstrip --preview [config.toml]` draws its three rows into
-`fnstrip-preview.png` (`-o` names another file), with fnstrip's own drawing code and no Touch
-Bar needed. `fnstrip --check config.toml` lists its mistakes by line.
-
-Temperatures show in °C; `temperature_unit = "f"` shows °F.
-
-Themes: `theme = "pastel"`, `"mono"` or `"rainbow"` (or the default) colours the whole bar,
-meters and spectra included, and a `[colors]` section changes any single colour on top, as
-`"#rrggbb"`. The [project page](https://www.mccubbin.info/fnstrip/#themes) shows them all.
-
-Button commands run with `sh -c` as you, so treat this file like a shell script: whoever can
-edit it can run commands as you. Read any config you didn't write (including one you
-downloaded or edited from the project page) before you use it.
 
 ## Good to know
 

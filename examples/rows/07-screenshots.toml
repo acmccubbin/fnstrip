@@ -1,0 +1,129 @@
+# Screenshots: an area, a window or everything, to a folder or to paste; text out of a picture,
+# colours, and recordings.
+#
+# Put shot.sh in the same folder as this file. It needs grim, slurp and wl-clipboard, which Omarchy
+# has, and works on Hyprland, Sway and others like them. For GNOME, KDE Plasma and X11, see the end.
+#
+# Pictures go to your Pictures folder, and recordings to Videos. For others, see the top of shot.sh,
+# and "Folders" at the end.
+
+title = "Screenshots"
+
+[[extras]]
+# Drag out a part of the screen; Esc takes none.
+icon = "custom"
+side = "left"
+label = "Area"
+command = "sh ~/.config/fnstrip/rows/shot.sh area"
+
+[[extras]]
+# The window in use, on Hyprland or Sway.
+icon = "custom"
+side = "left"
+label = "Window"
+command = "sh ~/.config/fnstrip/rows/shot.sh window"
+
+[[extras]]
+icon = "custom"
+side = "left"
+label = "Whole\nscreen"
+command = "sh ~/.config/fnstrip/rows/shot.sh screen"
+
+[[extras]]
+# Where those three go. A tap changes it: Folder, then Clipboard (to paste with Ctrl+V), then Both.
+# It stays that way until you change it again.
+icon = "custom"
+side = "left"
+label = "To"
+source_command = "sh ~/.config/fnstrip/rows/shot.sh to"
+text1 = "{to}"
+command = "sh ~/.config/fnstrip/rows/shot.sh next"
+
+[[extras]]
+# The text in an area, copied. Needs tesseract and its data for your language: for others than
+# English, such as French and Greek, write tesseract - - -l eng+fra+ell
+icon = "custom"
+label = "Copy\ntext"
+command = 'a=$(slurp) && grim -g "$a" - | tesseract - - 2>/dev/null | wl-copy'
+
+[[extras]]
+# The colour under the pointer, copied as #rrggbb. Needs hyprpicker.
+icon = "custom"
+label = "Pick\ncolour"
+command = "hyprpicker --autocopy"
+
+[[extras]]
+# Lit while it records; another tap ends it. This is Omarchy's own recorder: drag out an area, or
+# click a window. The video goes to your Videos folder. For its sound too, put
+# --with-desktop-audio at the end, and for your voice --with-microphone-audio.
+icon = "custom"
+label = "Record"
+command = "omarchy-capture-screenrecording --stop-recording || systemd-run --user --collect --property=KillMode=process omarchy-capture-screenrecording"
+status = "omarchy-capture-screenrecording --status"
+#
+# Other Wayland desktops, with wf-recorder (the whole screen):
+# command = 'systemctl --user kill --signal=INT fnstrip-record 2>/dev/null || { d=$(xdg-user-dir VIDEOS 2>/dev/null || echo ~/Videos); mkdir -p "$d"; systemd-run --user --collect --unit=fnstrip-record wf-recorder -f "$d/$(date +%F-%H%M%S).mp4"; }'
+# status = "systemctl --user --quiet is-active fnstrip-record"
+
+[[extras]]
+# The folders with your pictures, and with your recordings.
+icon = "custom"
+label = "Open\npictures"
+command = "sh ~/.config/fnstrip/rows/shot.sh open pictures"
+
+[[extras]]
+icon = "custom"
+label = "Open\nvideos"
+command = "sh ~/.config/fnstrip/rows/shot.sh open videos"
+
+# ---- Make it yours -------------------------------------------------------------------------
+#
+# There's room for one more. Omarchy's own screenshot, to draw on it before you save or copy it:
+#
+# [[extras]]
+# icon = "custom"
+# side = "left"
+# label = "Draw\non it"
+# command = "omasnap --editor"
+#
+# A QR code on the screen, read and copied (Omarchy):
+#
+# [[extras]]
+# icon = "custom"
+# label = "Read\nQR"
+# command = "omarchy-capture-qr"
+#
+# ---- Folders ---------------------------------------------------------------------------------
+#
+# `xdg-user-dir PICTURES` and `xdg-user-dir VIDEOS` say where yours are; in another language they have
+# other names, such as Bilder or Images. ~/.config/user-dirs.dirs sets them, on any distribution. If
+# it isn't there, as on a small installation, these buttons use ~/Pictures and ~/Videos.
+#
+# What takes the picture or the video decides where it goes, and it isn't always there:
+#
+#   This row's three buttons   Pictures, or the folder you put in shot.sh
+#   Omarchy's recorder         Videos, or what OMARCHY_SCREENRECORD_DIR says
+#   wf-recorder, as above      Videos
+#   GNOME's own tool           usually Pictures/Screenshots and Videos/Screencasts
+#   KDE Plasma's Spectacle     usually the same two; its settings say, and change them
+#   OBS Studio                 what its settings say, under Output; your home folder at first
+#
+# To open one of those, put it at the top of shot.sh, or straight into the button:
+#
+#   command = 'systemd-run --user --collect xdg-open "$(xdg-user-dir VIDEOS)/Screencasts"'
+#
+# xdg-open uses your desktop's file manager. If nothing opens, name yours in its place: nautilus
+# (GNOME), dolphin (KDE Plasma), nemo (Cinnamon) or thunar (Xfce).
+#
+# ---- Other desktops ------------------------------------------------------------------------
+#
+# grim doesn't work on these: use their own tools in the first three buttons, and leave out the To
+# button. Their windows ask where the picture should go. None of these has been tried.
+#
+#   GNOME:       command = "gnome-screenshot -a" (area), "gnome-screenshot -w" (window) or
+#                "gnome-screenshot" (everything); add -c to copy it instead. You may have to install
+#                it. Its colour picker and text reader are apps of their own.
+#   KDE Plasma:  command = "spectacle -r" (area), "spectacle -a" (window) or "spectacle -f"
+#                (everything); add -b to save it without a window, and -c to copy it
+#   X11:         command = "maim -s ~/Pictures/$(date +%F-%H%M%S).png" (area), or without -s
+#                (everything); to copy it: "maim -s | xclip -selection clipboard -t image/png"

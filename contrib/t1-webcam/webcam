@@ -1,11 +1,29 @@
 #!/bin/bash
-# Toggle the browser-compatible T1 camera (it only outputs H.264).
+# The browser-compatible T1 camera, by hand: it only outputs H.264, which browsers don't take.
 # Install to ~/.local/bin/webcam. In a browser, pick "T1 camera (browser)".
+#
+# The camera turns on and off by itself with the apps that use it (see t1-webcam-feed). With this:
+#   on      turns it on (to see yourself on the camera button), and lifts a block
+#   off     turns it off; while an app is using it, also blocks it, until the next `on`
+#   toggle  one or the other
+#   status  whether it's on
+watched=$XDG_RUNTIME_DIR/t1-webcam.watched
+blocked=$XDG_RUNTIME_DIR/t1-webcam.blocked
 notice() { notify-send -a webcam -t 2500 "$1" "$2" 2>/dev/null; echo "$1"; }
 
 case ${1:-status} in
-  on)     systemctl --user start t1-webcam.service && notice "Webcam on" "Pick \"T1 camera (browser)\"" ;;
-  off)    systemctl --user stop t1-webcam.service && notice "Webcam off" "" ;;
+  on)
+    rm -f "$blocked"
+    systemctl --user start t1-webcam.service && notice "Camera on" ""
+    ;;
+  off)
+    if [ -e "$watched" ]; then
+      touch "$blocked"
+      systemctl --user stop t1-webcam.service && notice "Camera blocked" "Until you turn it on again"
+    else
+      systemctl --user stop t1-webcam.service && notice "Camera off" ""
+    fi
+    ;;
   toggle) if systemctl --user -q is-active t1-webcam.service; then "$0" off; else "$0" on; fi ;;
   status) systemctl --user is-active t1-webcam.service ;;
   *)      echo "usage: webcam on|off|toggle|status" >&2; exit 2 ;;

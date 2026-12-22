@@ -168,7 +168,14 @@ mod tests {
             })
         );
         drop(instance);
-        // Let go: the file stays, but nobody holds it.
+        // Let go: the file stays, but nobody holds it. (A program another test starts just then
+        // has a copy of the open file, and so the lock, for an instant.)
+        for _ in 0..100 {
+            if holder_at(&path).is_none() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
         assert_eq!(holder_at(&path), None);
         fs::remove_file(&path).unwrap();
     }

@@ -7,9 +7,74 @@ may add settings, and a patch version (0.1.1) only fixes things.
 
 **Your config:** existing `config.toml` files keep working across releases. Settings are only
 ever added; if one is ever renamed, the old name keeps working for a while, and the release
-notes here say so.
+notes here say so. New features come with new settings, which do nothing until you use them. The tests
+load the configs of past releases, to keep it that way.
 
 ## [Unreleased]
+
+## [0.6.0] - 2026-12-21
+
+As many rows of your own buttons as you like, each a small text file to copy, change and share. Nothing
+changes on your bar until you add one, and your config keeps working as it is.
+
+### Added
+
+**Rows**
+
+- Your own rows of buttons: each file in `~/.config/fnstrip/rows/` is one more, up to 10. fnstrip notices
+  files added, changed or removed, and offers a Restart to apply them.
+- A menu to choose a row from, once you copy in `00-menu.toml` from the examples: double-tap Fn and hold. It
+  stays until you tap a row or press Fn. A quick double-tap always shows your extras row, as before. (Without
+  a menu, each quick double-tap shows the next row instead.)
+- Any button can open a row: `opens = "NAME"`.
+- Rows inside rows: a folder with a row's name holds up to 10 more, which its buttons open, such as
+  `opens = "agents/claude"`. Fn, or the back button beside Esc, goes back up.
+- 10 example rows and a menu to copy, with 10 more in their folders: meetings, music and radio, AI agents,
+  focus timers, weather, clocks, screenshots, languages and emojis, apps, and home. None is installed for
+  you. They're made on Omarchy; each says what it needs, and the guide in `examples/rows` says how far each
+  has been tried.
+
+**Buttons**
+
+- Custom buttons (`icon = "custom"`): your own values as text and bars, from a file or a command, with no
+  code. Bars can turn amber and red, and old values grey. They can light up (`status`), read a slow command
+  less often (`every`), or be plain text with a command.
+- Pictures on custom buttons (`image`): an emoji, or a PNG file.
+- Accented Latin, Greek and Cyrillic letters on custom buttons, and the symbols ▶ ⏸ ⏹ ⏮ ⏭ ↺.
+- `side = "left"` or `"right"` moves any extras button to the other end of the row.
+- `at_login`: a command that a button runs once after each login, such as one that turns the mic on.
+
+**Camera** (`contrib/t1-webcam`, a separate download: your copy stays as it is until you update it, as its
+README says)
+
+- The camera turns on and off with the apps that use it. During a call, a tap on the button blocks it until
+  the next tap.
+- Turning it off and on no longer makes Chrome lose it until the page is reloaded. While it's off, the call
+  sees a "Camera is off" card.
+
+**Keeping it running, and checking it**
+
+- fnstrip restarts itself after a crash, up to 3 times in half an hour. Until now, one crash left you with
+  T1Bridge's own bar until you restarted the service.
+- fnstrip's desktop provider restarts the service if fnstrip is gone altogether, also up to 3 times in half
+  an hour. `fnstrip --check` says if the one you have is older, and how to update it.
+- `fnstrip --check` lists your rows, what each custom button reads, and any mistakes, and `--preview` draws
+  them. Neither runs the `source_command` of a config file you name, only of your own.
+- `--version`, `--check`, the log and the About page show `+modified` and a fingerprint of the source for a
+  build that isn't a release's own source.
+
+### Changed
+
+- When fnstrip is set but not running, the setup check explains why T1Bridge doesn't start it again, and
+  offers to restart the service.
+- The project page's bar has the example rows to try. Its config builder is now for colours only: for
+  buttons, start from the examples. Configs made with the old one keep working.
+
+### Fixed
+
+- The About page no longer closes as you let go of Esc: it ignores the finger that opened it, and any touch
+  in its first second and a half.
+- The camera button no longer shows a frozen picture when the camera stalls.
 
 ## [0.5.0] - 2026-12-21
 
@@ -208,7 +273,8 @@ every 30 seconds. The `net` meter never counts the T1's own link to the Mac.
 - fnstrip carries a modified copy of T1Bridge's renderer, so T1Bridge fixes to it need merging
   by hand.
 
-[Unreleased]: https://github.com/acmccubbin/fnstrip/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/acmccubbin/fnstrip/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/acmccubbin/fnstrip/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/acmccubbin/fnstrip/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/acmccubbin/fnstrip/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/acmccubbin/fnstrip/compare/v0.4.0...v0.4.1

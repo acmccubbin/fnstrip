@@ -1,0 +1,135 @@
+# Weather: now, and the next seven days.
+#
+# Put weather.sh and the folder weather in the same folder as this file. For your town, tap the last
+# button and type it. Or in a terminal:
+#
+#   sh ~/.config/fnstrip/rows/weather.sh place Oslo
+#   sh ~/.config/fnstrip/rows/weather.sh place "Paris, Texas"
+#
+# Until then it shows Vancouver. On Omarchy it starts with the town in Omarchy's own weather, and
+# changes that one too, so the two always agree. It shows °F and mph in the United States, and °C and km/h elsewhere.
+#
+# The weather comes from Open-Meteo (open-meteo.com), free for personal use and without an account.
+# It gets your town and your internet address, at most once in 15 minutes, and only while this row
+# shows. It needs curl, jq, and for the pictures the font Noto Color Emoji.
+
+title = "Weather"
+
+[[extras]]
+# Now, and how it feels. A tap shows the coming hours, wind and sun: weather/01-hours.toml.
+icon = "custom"
+side = "left"
+image = "{icon}"
+source_command = "sh ~/.config/fnstrip/rows/weather.sh"
+every = "5s"
+text1 = "{temperature}"
+text2 = "feels {feels}"
+opens = "weather/hours"
+
+[[extras]]
+# Seven days: the high and the low, and beside the name the chance of rain or snow, from 20%.
+# A tap opens the whole forecast.
+icon = "custom"
+side = "left"
+image = "{day1.icon}"
+source_command = "sh ~/.config/fnstrip/rows/weather.sh"
+every = "5s"
+text1 = "{day1.name} {day1.rain}"
+text2 = "{day1.high} / {day1.low}"
+command = "sh ~/.config/fnstrip/rows/weather.sh open"
+
+[[extras]]
+icon = "custom"
+side = "left"
+image = "{day2.icon}"
+source_command = "sh ~/.config/fnstrip/rows/weather.sh"
+every = "5s"
+text1 = "{day2.name} {day2.rain}"
+text2 = "{day2.high} / {day2.low}"
+command = "sh ~/.config/fnstrip/rows/weather.sh open"
+
+[[extras]]
+icon = "custom"
+side = "left"
+image = "{day3.icon}"
+source_command = "sh ~/.config/fnstrip/rows/weather.sh"
+every = "5s"
+text1 = "{day3.name} {day3.rain}"
+text2 = "{day3.high} / {day3.low}"
+command = "sh ~/.config/fnstrip/rows/weather.sh open"
+
+[[extras]]
+icon = "custom"
+side = "left"
+image = "{day4.icon}"
+source_command = "sh ~/.config/fnstrip/rows/weather.sh"
+every = "5s"
+text1 = "{day4.name} {day4.rain}"
+text2 = "{day4.high} / {day4.low}"
+command = "sh ~/.config/fnstrip/rows/weather.sh open"
+
+[[extras]]
+icon = "custom"
+side = "left"
+image = "{day5.icon}"
+source_command = "sh ~/.config/fnstrip/rows/weather.sh"
+every = "5s"
+text1 = "{day5.name} {day5.rain}"
+text2 = "{day5.high} / {day5.low}"
+command = "sh ~/.config/fnstrip/rows/weather.sh open"
+
+[[extras]]
+icon = "custom"
+side = "left"
+image = "{day6.icon}"
+source_command = "sh ~/.config/fnstrip/rows/weather.sh"
+every = "5s"
+text1 = "{day6.name} {day6.rain}"
+text2 = "{day6.high} / {day6.low}"
+command = "sh ~/.config/fnstrip/rows/weather.sh open"
+
+[[extras]]
+icon = "custom"
+side = "left"
+image = "{day7.icon}"
+source_command = "sh ~/.config/fnstrip/rows/weather.sh"
+every = "5s"
+text1 = "{day7.name} {day7.rain}"
+text2 = "{day7.high} / {day7.low}"
+command = "sh ~/.config/fnstrip/rows/weather.sh open"
+
+[[extras]]
+# Your town. A tap asks for another.
+icon = "custom"
+source_command = "sh ~/.config/fnstrip/rows/weather.sh"
+every = "5s"
+image = "📍"
+text1 = "{place}"
+command = "sh ~/.config/fnstrip/rows/weather.sh place"
+
+# ---- Make it yours -------------------------------------------------------------------------
+#
+# Five days: delete the last two of the seven. There's room for one more button now, such as:
+#
+# [[extras]]
+# # How likely rain is in the next hour, and in three.
+# icon = "custom"
+# source_command = "sh ~/.config/fnstrip/rows/weather.sh"
+# every = "5s"
+# label = "Rain"
+# text1 = "{hour1.rain}"
+# text2 = "{hour3.rain}"
+# opens = "weather/hours"
+#
+# `sh ~/.config/fnstrip/rows/weather.sh` lists all there is: also {wind}, {gusts}, {sunrise} and
+# {sunset}, {day1.high} to {day7.high}, and {hour1.temperature} to {hour23.temperature}.
+#
+# On your everyday row: copy the first button into ~/.config/fnstrip/config.toml.
+#
+# Always °F, or always °C, or a town that's fixed: at the top of weather.sh.
+#
+# ---- Other distributions -------------------------------------------------------------------
+#
+# The numbers are the same everywhere. Asking for your town and opening the forecast are Omarchy's
+# own windows here; weather.sh has the lines for GNOME, KDE Plasma and others, at its top. Without
+# those, the two commands above still set your town.

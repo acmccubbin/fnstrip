@@ -1,0 +1,33 @@
+# With the files in rows/, every setting that was new in fnstrip 0.6.0. Never edit: see ../README.md.
+
+[[extras]]
+icon = "cpu"
+side = "left"
+opens = "more"
+
+[[extras]]
+icon = "mic"
+command = "tap-mic"
+side = "right"
+at_login = "login-mic"
+
+[[extras]]
+icon = "custom"
+source = "~/values.json"
+label = "One\nTwo"
+image = "{icon}"
+bar1 = "{a.b|percent|invert}"
+text1 = "{list.0|left}"
+bar2 = "{c}"
+text2 = "{d|round} left"
+warn = 75
+alert = 95
+stale = "15m"
+status = "is-custom"
+
+[[extras]]
+icon = "custom"
+source_command = "values"
+text1 = "{name}"
+every = "30s"
+command = "tap-custom"

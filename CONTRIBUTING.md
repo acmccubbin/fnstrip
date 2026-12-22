@@ -18,6 +18,10 @@ Thanks for looking. fnstrip is small and young, so the most useful help right no
 
 Security problems: see [SECURITY.md](SECURITY.md), not a public issue.
 
+A build from changed source names itself so: `fnstrip --version` and `--check` show
+`0.6.0+modified.<fingerprint>` instead of `0.6.0`. If yours does and you didn't change fnstrip
+yourself (a setup kit may patch it), say so, and where it came from.
+
 ## Changes
 
 - Open an issue first for anything bigger than a fix, so we can agree on the shape.
@@ -32,4 +36,35 @@ Security problems: see [SECURITY.md](SECURITY.md), not a public issue.
 - AI-assisted changes are fine (fnstrip itself is written that way): say so in the pull
   request, and make sure you understand and have tested what you submit.
 
+## Changing fnstrip for your own setup
+
+Prefer the config to a patch: a custom button (`icon = "custom"`, see
+`fnstrip --print-default-config`) shows any value from a file or a command, as text and bars,
+with no code. If the config can't do what you need, open an issue: a patched build stays on
+its version and misses every fix after it. If you do ship a patch, it shows as
+`+modified` in `--check`, so reports from it are recognised.
+
+## Releasing (maintainers)
+
+1. Set the version in `Cargo.toml` and `web/Cargo.toml`, `cargo build` (updates
+   `Cargo.lock`), and date the CHANGELOG section.
+2. Record the source: `cargo run --quiet -- --version` prints `source <fingerprint>`; in
+   `RELEASE-SOURCE`, replace the previous release's line with `<version> <fingerprint>`, and check that
+   `cargo run --quiet -- --version` now names the build without `+modified`. Any later change
+   to a file the fingerprint covers (see `build.rs`) means doing this again.
+3. Commit, wait for CI, then push an annotated tag `v<version>`. The release workflow refuses
+   a tag whose build says `+modified`.
+
 By contributing, you agree your work is released under the project's MIT license.
+
+## Configs keep working
+
+An update must never break or change someone's setup. So:
+
+- Settings and row files that work today keep working, and keep meaning the same. A setting is
+  never removed; one that's no longer needed is still accepted, and does nothing.
+- A new feature gets a new setting, which does nothing until it's used. Without it, the bar looks
+  and behaves as it did.
+- What can be done in the config (a button, a row, an example) isn't built into fnstrip.
+
+`tests/configs` has the configs of past releases, and a test that loads them.

@@ -10,6 +10,22 @@
 
 /// This fnstrip's version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The fingerprint of the source this binary was built from (see `build.rs`).
+pub const SOURCE: &str = env!("FNSTRIP_SOURCE");
+/// Built from the source of the release `VERSION`, unchanged (`RELEASE-SOURCE` names it).
+pub const RELEASE_SOURCE: bool = matches!(env!("FNSTRIP_RELEASE_SOURCE").as_bytes(), b"yes");
+/// How this fnstrip names itself: its version, or for a build from changed source (a patched
+/// release, or a build between releases) the version with `+modified.<fingerprint>`, so a
+/// report from it says so.
+pub const BUILD: &str = if RELEASE_SOURCE {
+    VERSION
+} else {
+    concat!(
+        env!("CARGO_PKG_VERSION"),
+        "+modified.",
+        env!("FNSTRIP_SOURCE")
+    )
+};
 /// The `t1bridge` release this is built against: the tag in `Cargo.toml` (a test keeps them in step).
 pub const T1BRIDGE: &str = "v0.1.12";
 
@@ -24,6 +40,8 @@ pub mod clock;
 pub mod config;
 #[cfg(not(target_arch = "wasm32"))]
 mod config_watch;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod custom;
 #[cfg(test)]
 mod demo_media;
 #[cfg(not(target_arch = "wasm32"))]
@@ -49,6 +67,8 @@ pub mod overlay_state;
 #[cfg(target_arch = "wasm32")]
 pub mod page_feeds;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod picture;
+#[cfg(not(target_arch = "wasm32"))]
 mod png;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod preview;
@@ -64,6 +84,9 @@ mod stock_labels;
 pub mod stock_slice;
 mod text;
 mod text_glyphs;
+#[cfg(not(target_arch = "wasm32"))]
+#[rustfmt::skip]
+mod text_more;
 pub mod theme;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod touch_id_overlay;
@@ -72,6 +95,74 @@ mod wordmark;
 
 #[cfg(test)]
 mod tests {
+    /// Every file `include_str!`/`include_bytes!` pulls into the binary is one `build.rs`
+    /// fingerprints, so a change to it shows as a modified build.
+    #[test]
+    fn the_source_fingerprint_covers_every_included_file() {
+        let build = include_str!("../build.rs");
+        let inputs: Vec<&str> = build
+            .split_once("const INPUTS")
+            .and_then(|(_, rest)| rest.split_once("];"))
+            .map(|(list, _)| list.split('"').skip(1).step_by(2).collect())
+            .unwrap_or_default();
+        assert!(inputs.contains(&"src"), "{inputs:?}");
+        let mut pending = vec![std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src"
+        ))];
+        while let Some(path) = pending.pop() {
+            if path.is_dir() {
+                pending.extend(
+                    std::fs::read_dir(&path)
+                        .unwrap()
+                        .flatten()
+                        .map(|entry| entry.path()),
+                );
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            for (_, rest) in text
+                .match_indices("include_")
+                .map(|(at, _)| text.split_at(at))
+            {
+                let Some(argument) = rest
+                    .strip_prefix("include_str!(\"")
+                    .or_else(|| rest.strip_prefix("include_bytes!(\""))
+                    .and_then(|rest| rest.split_once('"'))
+                    .map(|(argument, _)| argument)
+                else {
+                    continue;
+                };
+                // Relative to the file; inputs are relative to the crate root.
+                let included = path.parent().unwrap().join(argument);
+                let included = included.canonicalize().unwrap_or(included);
+                let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .canonicalize()
+                    .unwrap();
+                let relative = included.strip_prefix(&root).unwrap_or(&included);
+                assert!(
+                    inputs.iter().any(|input| relative.starts_with(input)),
+                    "{} includes {}, which build.rs doesn't fingerprint: add it to INPUTS",
+                    path.display(),
+                    relative.display()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_modified_build_says_so_in_its_name() {
+        if super::RELEASE_SOURCE {
+            assert_eq!(super::BUILD, super::VERSION);
+        } else {
+            assert_eq!(
+                super::BUILD,
+                format!("{}+modified.{}", super::VERSION, super::SOURCE)
+            );
+        }
+        assert_eq!(super::SOURCE.len(), 16);
+    }
+
     #[test]
     fn t1bridge_version_matches_cargo_toml() {
         let manifest = include_str!("../Cargo.toml");

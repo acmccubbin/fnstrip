@@ -51,12 +51,21 @@
 #             the time to empty or full; temp is the CPU package in °C or °F, red within 20 °C of
 #             critical; fan is the first two fans' rpm, as lines on one scale from just
 #             under the lowest fan minimum to the highest maximum)
-#   command = run with `sh -c` when tapped (optional for meters)
+#           | custom  (your own values as text and bars, at the right end: see "Custom
+#             buttons" below)
+#   command = run with `sh -c` when tapped (optional for meters and custom buttons, which are
+#             buttons too: for example, command = "xterm -e btop" on cpu opens btop, with
+#             your terminal in xterm's place)
+#   opens   = "NAME": a tap shows another row instead (see "More rows" below)
 #   status  = optional; run with `sh -c` while the row shows (every second) and after a
 #             tap. Exit 0 lights the button (green plate, "on" icon). Without it the
 #             button is never lit.
+#   at_login = optional; run with `sh -c` once after each login, not when fnstrip restarts. To
+#             start with the mic on, say (see "Common swaps" below). It's tried again for half a
+#             minute until it exits 0, as the sound system may still be starting
 #   interface = for vpn and net: the network interface to graph (vpn: default wg0;
 #             net: default every interface of a device that is up)
+#   side    = "left" (after Esc) or "right" (the right end): moves a button from its usual end
 # Commands run as you, with the t1-touchbar.service environment.
 #
 # Examples (see contrib/t1-webcam for the camera's service and script; the VPN command is
@@ -86,6 +95,92 @@
 #
 # (wg-quick needs root; NetworkManager can bring WireGuard up and down as you.)
 #
+# Custom buttons (icon = "custom") show values from a file or a command, with no code:
+#
+#   source  = a file to read (`~` and $VARIABLES work), or
+#   source_command = a command whose output to read (`sh -c`; at most 2 seconds, so for
+#             something slow, let a timer write a file instead), or
+#             neither, for a button whose text never changes
+#             Either is read every second while the row shows, and never otherwise. It holds
+#             JSON (an object; a value inside another is `outer.inner`, a list's first one
+#             `list.0`), or lines of `name=value` or `name: value`.
+#   label   = the text at the left: one line, or two with \n between them
+#             (any text can have the symbols ▶ ⏸ ⏹ ⏮ ⏭ ↺ too)
+#   image   = a picture at the left, or in the middle if there's nothing else: an emoji ("😀"; a single
+#             character, from the font Noto Color Emoji), or a PNG file ("~/Pictures/logo.png"). It can be
+#             a value too: "{icon}"
+#   bar1, bar2   = a bar in the upper and lower half: a number from 0 to 100
+#   text1, text2 = the text at the end of that bar, or in its place if there's no bar
+#             In all of these, {name} is a value; {name|round} rounds a number; {name|left} is the
+#             time left until a moment ("3h 5m"), given in Unix seconds or like
+#             2026-12-21T19:40:00Z; {name|percent} turns 0.25 into 25; {name|invert} is 100
+#             less the value (used, from what's left). {name|percent|invert} does both, in
+#             that order. A value that isn't there shows as `--`.
+#   warn, alert = a bar turns amber, or red, from this percentage
+#   stale   = "15m" (or "90s", "2h", "1d"): a file older than this shows in grey. So do the last
+#             values when the source can't be read.
+#   every   = "30s": how long to wait between runs of source_command
+#   status  as for the other buttons: a lit custom button has a green plate
+#
+# `fnstrip --check` shows what each custom button reads, and if a value isn't there, which are.
+#
+# Free space on /:
+#
+#   [[extras]]
+#   icon = "custom"
+#   source_command = "df -h --output=pcent,avail / | awk 'NR==2 {print \"used=\" $1; print \"free=\" $2}'"
+#   label = "Disk"
+#   bar1 = "{used}"
+#   text2 = "{free} free"
+#   warn = 80
+#   alert = 95
+#
+# Claude Code's usage: the model, then the 5-hour and weekly limits with the time until each
+# resets (Claude Code only gives the limits on its subscription plans). Claude Code hands
+# these to its status line command, which can keep a copy for fnstrip. In
+# ~/.claude/settings.json (or, if you have a status line script, start it with
+# `input=$(tee "$XDG_RUNTIME_DIR/claude-status.json")` and use $input from there):
+#
+#   "statusLine": {
+#     "type": "command",
+#     "command": "tee \"$XDG_RUNTIME_DIR/claude-status.json\" >/dev/null; echo Claude",
+#     "refreshInterval": 60
+#   }
+#
+# and here:
+#
+#   [[extras]]
+#   icon = "custom"
+#   source = "$XDG_RUNTIME_DIR/claude-status.json"
+#   label = "{model.display_name}"
+#   bar1 = "{rate_limits.five_hour.used_percentage}"
+#   text1 = "{rate_limits.five_hour.resets_at|left}"
+#   bar2 = "{rate_limits.seven_day.used_percentage}"
+#   text2 = "{rate_limits.seven_day.resets_at|left}"
+#   warn = 75
+#   alert = 95
+#   stale = "15m"
+#
+# More rows: each file in ~/.config/fnstrip/rows/ that ends in .toml is another row of
+# [[extras]] buttons, up to 10 in each. To choose one, double-tap Fn and hold: that shows a menu of
+# them, if you copy 00-menu.toml from the examples below. (Without a menu, each quick double-tap shows
+# the next row, in the order of the files' names; after the last comes the first.) A single press of Fn
+# leaves. Any name will do but main.toml, up to 10 rows and a menu; a number in front (02-radio.toml)
+# only sets the order. `opens = "radio"` on a button shows the row in that file, and
+# `opens = "main"` the one in this file. fnstrip notices files added, changed or removed, and
+# offers a Restart to apply them.
+# Subrows: a folder with a row's name holds rows of its own, up to 10. rows/agents/01-claude.toml goes
+# with rows/agents.toml (or 03-agents.toml), and opens = "agents/claude" shows it. Only buttons open
+# them: they aren't in the menu or among the double-taps. One press of Fn (or a tap on the back button) goes back up, and another
+# leaves. There are no subrows of subrows. main/ is the folder for this file's own row.
+# There are no rows to begin with; for some to copy, see
+# https://github.com/acmccubbin/fnstrip/tree/main/examples/rows
+# Two settings are only for these files, above the buttons:
+#   menu  = true: instead of buttons of its own, the row gets one for each other file. It
+#           shows when you double-tap Fn and hold for a moment, and stays until you tap a row
+#           or press Fn. A quick double-tap then always shows the extras row
+#   title = "NAME": what the menu calls this row (by default, the file's name)
+#
 # Commands depend on your setup. Common swaps (any toggle icon can use any of them):
 #
 #   Mic mute, PipeWire (the default below):
@@ -94,6 +189,8 @@
 #   Mic mute, PulseAudio:
 #                   command = "pactl set-source-mute @DEFAULT_SOURCE@ toggle"
 #                   status = "LC_ALL=C pactl get-source-mute @DEFAULT_SOURCE@ | grep -q 'Mute: no'"
+#   Mic on at each login, PipeWire (for muted: 1 for the 0, and grep -q MUTED):
+#                   at_login = "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 0; wpctl get-volume @DEFAULT_AUDIO_SOURCE@ | grep -qx 'Volume: [0-9.]*'"
 #   Do not disturb, mako:  command = "makoctl mode -t do-not-disturb"
 #                          status = "makoctl mode | grep -q do-not-disturb"
 #   Do not disturb, dunst: command = "dunstctl set-paused toggle"

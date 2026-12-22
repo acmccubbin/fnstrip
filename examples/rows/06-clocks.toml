@@ -1,0 +1,111 @@
+# Clocks: the time in seven cities, with day or night; and what it will be there a few hours from now,
+# to find a good moment to call.
+#
+# Put clock.sh in the same folder as this file. For another city, change two things in its button:
+# its name in text1, and the time zone at the end of source_command. `timedatectl list-timezones`
+# has them all (Tab completes them after `timedatectl set-timezone `), such as America/Toronto,
+# Europe/Paris, Asia/Jerusalem or Africa/Nairobi. If your city isn't there, take a large one near it.
+# Summer time goes by itself.
+
+title = "Clocks"
+
+[[extras]]
+# The sun is out there from 7 to 19. A tap changes all the clocks from 15:00 to 3:00 PM, and back.
+icon = "custom"
+side = "left"
+image = "{icon}"
+source_command = "sh ~/.config/fnstrip/rows/clock.sh America/New_York"
+text1 = "New York"
+text2 = "{time} {day}"
+command = "sh ~/.config/fnstrip/rows/clock.sh format"
+
+[[extras]]
+icon = "custom"
+side = "left"
+image = "{icon}"
+source_command = "sh ~/.config/fnstrip/rows/clock.sh Europe/London"
+text1 = "London"
+text2 = "{time} {day}"
+command = "sh ~/.config/fnstrip/rows/clock.sh format"
+
+[[extras]]
+icon = "custom"
+side = "left"
+image = "{icon}"
+source_command = "sh ~/.config/fnstrip/rows/clock.sh Europe/Berlin"
+text1 = "Berlin"
+text2 = "{time} {day}"
+command = "sh ~/.config/fnstrip/rows/clock.sh format"
+
+[[extras]]
+icon = "custom"
+side = "left"
+image = "{icon}"
+source_command = "sh ~/.config/fnstrip/rows/clock.sh Asia/Dubai"
+text1 = "Dubai"
+text2 = "{time} {day}"
+command = "sh ~/.config/fnstrip/rows/clock.sh format"
+
+[[extras]]
+icon = "custom"
+side = "left"
+image = "{icon}"
+source_command = "sh ~/.config/fnstrip/rows/clock.sh Asia/Kolkata"
+text1 = "New Delhi"
+text2 = "{time} {day}"
+command = "sh ~/.config/fnstrip/rows/clock.sh format"
+
+[[extras]]
+icon = "custom"
+side = "left"
+image = "{icon}"
+source_command = "sh ~/.config/fnstrip/rows/clock.sh Asia/Tokyo"
+text1 = "Tokyo"
+text2 = "{time} {day}"
+command = "sh ~/.config/fnstrip/rows/clock.sh format"
+
+[[extras]]
+icon = "custom"
+side = "left"
+image = "{icon}"
+source_command = "sh ~/.config/fnstrip/rows/clock.sh Australia/Sydney"
+text1 = "Sydney"
+text2 = "{time} {day}"
+command = "sh ~/.config/fnstrip/rows/clock.sh format"
+
+[[extras]]
+# The time here. It's green while the clocks are moved, and a tap goes back to now.
+icon = "custom"
+label = "Here"
+source_command = "sh ~/.config/fnstrip/rows/clock.sh"
+text1 = "{time}"
+text2 = "{hours}"
+command = "sh ~/.config/fnstrip/rows/clock.sh now"
+status = "sh ~/.config/fnstrip/rows/clock.sh moved"
+
+[[extras]]
+# An hour back or on, for all of them: what time is it there when it's three here?
+icon = "custom"
+label = "-1 h"
+command = "sh ~/.config/fnstrip/rows/clock.sh move -1"
+
+[[extras]]
+icon = "custom"
+label = "+1 h"
+command = "sh ~/.config/fnstrip/rows/clock.sh move 1"
+
+# ---- Make it yours -------------------------------------------------------------------------
+#
+# {offset} is how far ahead of you it is, such as +16h, or -5h: text2 = "{time} {offset}".
+#
+# UTC, for servers and pilots: the zone is just UTC.
+#
+# One city on your everyday row: copy its button into ~/.config/fnstrip/config.toml.
+#
+# Fewer cities: delete some. If you never move the clocks, the last three can go too, for three more.
+#
+# Half an hour at a time doesn't work: they move by whole hours. Zones that are half an hour off,
+# such as India's, are right.
+#
+# This works on any distribution with GNU date, as nearly all have; Alpine needs its package
+# coreutils. Only Omarchy has been tried.

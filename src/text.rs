@@ -29,11 +29,28 @@ const ELLIPSIS: char = '…';
 
 impl Font {
     /// The glyph for `char`, or `?` for one the font doesn't have.
-    fn glyph(self, char: char) -> Option<&'static Glyph> {
+    pub(crate) fn glyph(self, char: char) -> Option<&'static Glyph> {
         self.glyphs
             .iter()
             .find(|glyph| glyph.char == char)
+            .or_else(|| self.more().iter().find(|glyph| glyph.char == char))
             .or_else(|| self.glyphs.iter().find(|glyph| glyph.char == '?'))
+    }
+
+    /// Letters of other languages, which only `TEXT` has, and not in the browser build.
+    #[cfg(not(target_arch = "wasm32"))]
+    const fn more(self) -> &'static [Glyph] {
+        if self.ascent == TEXT.ascent {
+            crate::text_more::MORE
+        } else {
+            &[]
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    const fn more(self) -> &'static [Glyph] {
+        let _ = self;
+        &[]
     }
 
     /// The line's height: ascent and descent.
@@ -153,6 +170,15 @@ mod tests {
         let fitted = TEXT.fit(text, 120);
         assert!(fitted.ends_with('…'), "{fitted}");
         assert!(TEXT.width(&fitted) <= 120);
+    }
+
+    #[test]
+    fn has_the_letters_of_other_languages() {
+        for char in "éñüßøłžΩλЖяі€♪▶⏸⏹⏮⏭↺".chars() {
+            assert_eq!(TEXT.glyph(char).map(|glyph| glyph.char), Some(char));
+        }
+        // Not in the font at all.
+        assert_eq!(TEXT.glyph('日').map(|glyph| glyph.char), Some('?'));
     }
 
     #[test]

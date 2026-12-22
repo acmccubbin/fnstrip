@@ -1,0 +1,82 @@
+# Timers: three at once.
+#
+# A tap on a timer starts it, pauses it and goes on again; it's lit while it runs. Reset clears it.
+# The - and + buttons take time off or add some: of the time left once it has started, or else of
+# its length, which it remembers (Reset on a clear timer goes back to the first length). For steps
+# of 1 minute, say, change each 5 to 1, in the label and at the end of the command.
+# A notification says when one is over.
+#
+# For another name, change the label. For another length to begin with, change it in all of a
+# timer's buttons. Each timer has a word of its own after timer.sh: tea, laundry and other.
+#
+# Put timer.sh in rows/, the folder above this one.
+
+title = "Timers"
+
+[[extras]]
+icon = "custom"
+label = "{icon}\nTea"
+source_command = "sh ~/.config/fnstrip/rows/timer.sh tea 4"
+bar1 = "{used}"
+text1 = "{left}"
+command = "sh ~/.config/fnstrip/rows/timer.sh tea 4 play 'Tea is ready'"
+status = "test -e $XDG_RUNTIME_DIR/fnstrip-timer-tea"
+warn = 80
+alert = 95
+
+[[extras]]
+icon = "custom"
+label = "Reset\ntea"
+command = "sh ~/.config/fnstrip/rows/timer.sh tea 4 reset"
+
+[[extras]]
+icon = "custom"
+label = "-5 min"
+command = "sh ~/.config/fnstrip/rows/timer.sh laundry 45 add -5"
+
+[[extras]]
+icon = "custom"
+label = "{icon}\nWash"
+source_command = "sh ~/.config/fnstrip/rows/timer.sh laundry 45"
+bar1 = "{used}"
+text1 = "{left}"
+command = "sh ~/.config/fnstrip/rows/timer.sh laundry 45 play 'The laundry is done'"
+status = "test -e $XDG_RUNTIME_DIR/fnstrip-timer-laundry"
+warn = 80
+alert = 95
+
+[[extras]]
+icon = "custom"
+label = "+5 min"
+command = "sh ~/.config/fnstrip/rows/timer.sh laundry 45 add 5"
+
+[[extras]]
+icon = "custom"
+label = "Reset\nwash"
+command = "sh ~/.config/fnstrip/rows/timer.sh laundry 45 reset"
+
+[[extras]]
+icon = "custom"
+label = "-5 min"
+command = "sh ~/.config/fnstrip/rows/timer.sh other 15 add -5"
+
+[[extras]]
+icon = "custom"
+label = "{icon}\nTimer"
+source_command = "sh ~/.config/fnstrip/rows/timer.sh other 15"
+bar1 = "{used}"
+text1 = "{left}"
+command = "sh ~/.config/fnstrip/rows/timer.sh other 15 play 'Time is up'"
+status = "test -e $XDG_RUNTIME_DIR/fnstrip-timer-other"
+warn = 80
+alert = 95
+
+[[extras]]
+icon = "custom"
+label = "+5 min"
+command = "sh ~/.config/fnstrip/rows/timer.sh other 15 add 5"
+
+[[extras]]
+icon = "custom"
+label = "Reset\ntimer"
+command = "sh ~/.config/fnstrip/rows/timer.sh other 15 reset"

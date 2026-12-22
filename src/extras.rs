@@ -12,7 +12,11 @@
 //! their graphs, under their icons. The meters keep sampling while the row is hidden (only
 //! one plate's width of history, in memory), so it opens on full graphs. The battery button is lit while on external power
 //! (unless it has its own status command).
+//!
+//! Custom buttons read their source in the same pass (see `custom`), and their faces are
+//! handed over with a generation number, so the renderer redraws only when one changed.
 
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -20,6 +24,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::config::ExtraConfig;
+use crate::custom::{self, Face, Reader};
 use crate::framebuffer::Rectangle;
 use crate::live::{AudioFeed, AudioSource, CameraPreview};
 use crate::meters::{self, Meter};
@@ -31,6 +36,10 @@ const VISIBLE_POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// A live feed whose process died (e.g. the webcam loopback had no picture yet) is
 /// restarted after this long.
 const FEED_RETRY: Duration = Duration::from_secs(1);
+/// See [`run_at_login`].
+const LOGIN_MARKER: &str = "fnstrip-at-login";
+const LOGIN_ATTEMPTS: u32 = 15;
+const LOGIN_RETRY: Duration = Duration::from_secs(2);
 /// How often the meters sample (each sample is a 2 px column, so ~23 s fit a plate).
 const METER_INTERVAL: Duration = Duration::from_millis(250);
 enum Request {
@@ -47,19 +56,32 @@ pub struct Extras {
     requests: Sender<Request>,
     /// Bit `i` set: button `i` is lit.
     latest: Arc<Mutex<u16>>,
+    /// The custom buttons' faces (by button), and how often they changed.
+    faces: Arc<Mutex<Faces>>,
+}
+
+/// The custom buttons' latest faces, by button index (None: not custom, or nothing yet).
+#[derive(Clone, Debug, Default)]
+pub struct Faces {
+    pub generation: u64,
+    pub faces: Vec<Option<Face>>,
 }
 
 impl Extras {
     #[must_use]
-    pub fn start(buttons: Vec<ExtraConfig>) -> Self {
+    pub fn start(row: &str, buttons: Vec<ExtraConfig>) -> Self {
         let (requests, receiver) = mpsc::channel();
         let latest = Arc::new(Mutex::new(0));
+        let faces = Arc::new(Mutex::new(Faces::default()));
         let icons = buttons.iter().map(|button| button.icon).collect();
         let buttons: Arc<[ExtraConfig]> = buttons.into();
         let worker = Worker {
+            row: row.to_owned(),
             buttons: Arc::clone(&buttons),
             requests: requests.clone(),
             latest: Arc::clone(&latest),
+            faces: Arc::clone(&faces),
+            readers: buttons.iter().map(|_| Reader::default()).collect(),
         };
         thread::spawn(move || worker.run(&receiver));
         Self {
@@ -67,7 +89,21 @@ impl Extras {
             icons,
             requests,
             latest,
+            faces,
         }
+    }
+
+    /// Bit `i` set: button `i` sits at the right end of the row.
+    #[must_use]
+    pub fn sides(&self) -> u16 {
+        crate::config::sides(&self.buttons)
+    }
+
+    /// The custom buttons' faces, if they changed since `generation`.
+    #[must_use]
+    pub fn faces_since(&self, generation: u64) -> Option<Faces> {
+        let faces = self.faces.lock().unwrap_or_else(PoisonError::into_inner);
+        (faces.generation != generation).then(|| faces.clone())
     }
 
     #[must_use]
@@ -96,13 +132,17 @@ impl Extras {
 }
 
 struct Worker {
+    /// The row's name, for the log.
+    row: String,
     buttons: Arc<[ExtraConfig]>,
     requests: Sender<Request>,
     latest: Arc<Mutex<u16>>,
+    faces: Arc<Mutex<Faces>>,
+    readers: Vec<Reader>,
 }
 
 impl Worker {
-    fn run(self, receiver: &mpsc::Receiver<Request>) {
+    fn run(mut self, receiver: &mpsc::Receiver<Request>) {
         let mut visible = false;
         let mut last = self.probe();
         self.publish(last);
@@ -142,6 +182,33 @@ impl Worker {
                 last = status;
                 self.publish(status);
             }
+            if visible {
+                self.read_faces();
+            }
+        }
+    }
+
+    /// Reads each custom button's source, and hands over the faces if any changed.
+    fn read_faces(&mut self) {
+        if !self.buttons.iter().any(|button| button.custom.is_some()) {
+            return;
+        }
+        let now = custom::now();
+        let faces: Vec<Option<Face>> = (1..)
+            .zip(self.buttons.iter().zip(&mut self.readers))
+            .map(|(number, (button, reader))| {
+                let config = button.custom.as_ref()?;
+                let (face, news) = reader.face(config, now);
+                if let Some(news) = news {
+                    eprintln!("fnstrip: row {}, button {number}: {news}", self.row);
+                }
+                Some(face)
+            })
+            .collect();
+        let mut shared = self.faces.lock().unwrap_or_else(PoisonError::into_inner);
+        if shared.faces != faces {
+            shared.faces = faces;
+            shared.generation += 1;
         }
     }
 
@@ -174,6 +241,39 @@ fn succeeds(command: &str) -> bool {
         .is_ok_and(|status| status.success())
 }
 
+/// Runs `commands` (the buttons' `at_login`) once after each login: a file in
+/// `$XDG_RUNTIME_DIR`, which goes when you log out, says that they have run. fnstrip restarting,
+/// say for a changed config during a call, doesn't run them again.
+pub fn run_at_login(commands: Vec<String>) {
+    let Some(directory) = std::env::var_os("XDG_RUNTIME_DIR") else {
+        return;
+    };
+    if commands.is_empty() || !first_since_login(&Path::new(&directory).join(LOGIN_MARKER)) {
+        return;
+    }
+    for command in commands {
+        thread::spawn(move || {
+            // What it needs, such as the sound system, may still be starting.
+            for attempt in 1..=LOGIN_ATTEMPTS {
+                let done = shell(&command).stdout(Stdio::null()).status();
+                if done.is_ok_and(|status| status.success()) {
+                    eprintln!("fnstrip: at login: `{command}`");
+                    return;
+                }
+                if attempt < LOGIN_ATTEMPTS {
+                    thread::sleep(LOGIN_RETRY);
+                }
+            }
+            eprintln!("fnstrip: at login: `{command}` kept failing");
+        });
+    }
+}
+
+/// True the first time it's asked about `marker`, which it creates.
+fn first_since_login(marker: &Path) -> bool {
+    std::fs::File::create_new(marker).is_ok()
+}
+
 /// Runs a button's command; its stderr and any failure go to the journal.
 fn run_command(command: &str) {
     match shell(command).stdout(Stdio::null()).status() {
@@ -195,6 +295,10 @@ pub(crate) struct LiveFaces {
     speakers: Option<Slot<(AudioFeed, Spectrum)>>,
     meters: Vec<(u8, Meter)>,
     meters_sampled: Option<Instant>,
+    /// The custom buttons' faces, and the generation they are from.
+    custom: Faces,
+    /// Bit `i` set: button `i` is lit, as last told by [`LiveFaces::sync`].
+    on: u16,
     /// A meter took a sample since the last [`LiveFaces::take_fresh`].
     fresh: bool,
     /// Temperatures in °F (`temperature_unit = "f"`).
@@ -220,6 +324,7 @@ impl LiveFaces {
         on: u16,
         plate: (usize, usize),
     ) -> u16 {
+        self.on = on;
         let lit = |wanted: ExtraIcon| {
             (0_u8..)
                 .zip(buttons)
@@ -245,6 +350,10 @@ impl LiveFaces {
             self.meters
                 .iter()
                 .fold(0, |bits, (index, _)| bits | (1 << index))
+                | (0..)
+                    .zip(&self.custom.faces)
+                    .filter(|(_, face)| face.is_some())
+                    .fold(0, |bits, (index, _)| bits | (1 << index))
         } else {
             0
         };
@@ -349,6 +458,16 @@ impl LiveFaces {
         draw_mic_spectrum(rows, spectrum, width, height, tint);
     }
 
+    /// The generation of the custom faces it has (see [`Extras::faces_since`]).
+    pub(crate) const fn custom_generation(&self) -> u64 {
+        self.custom.generation
+    }
+
+    /// Takes newer custom faces.
+    pub(crate) fn set_custom(&mut self, faces: Faces) {
+        self.custom = faces;
+    }
+
     /// Colours the faces in this theme's tint.
     pub(crate) const fn set_theme(&mut self, theme: Theme) {
         self.theme = theme;
@@ -426,6 +545,12 @@ impl LiveFaces {
             }
             spectrum.settle();
             draw_mic_spectrum(rows, spectrum, width, height, tint);
+        } else if let Some(Some(face)) = self.custom.faces.get(usize::from(index)) {
+            let lit = (self.on & (1 << index) != 0).then(|| {
+                let colour = self.theme.plate_colour(self.theme.lit, bounds.x, bar_width);
+                [colour.blue, colour.green, colour.red, 0]
+            });
+            face.draw(rows, width, height, tint, lit);
         } else if let Some((_, meter)) = self.meters.iter_mut().find(|(i, _)| *i == index) {
             meter.set_tint(tint);
             meter.draw(rows, width, height);
@@ -457,5 +582,57 @@ fn keep<T>(
         slot.feed = None;
         slot.feed = start();
         slot.started = Instant::now();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+
+    #[test]
+    fn a_login_counts_once() {
+        let marker = std::env::temp_dir().join(format!("fnstrip-login-{}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        assert!(first_since_login(&marker));
+        assert!(!first_since_login(&marker), "fnstrip restarted");
+        std::fs::remove_file(&marker).unwrap();
+        assert!(first_since_login(&marker), "logged in again");
+        std::fs::remove_file(&marker).unwrap();
+    }
+
+    #[test]
+    fn a_custom_button_goes_live_once_the_row_shows() {
+        let (config, problems) = Config::parse(
+            "[[extras]]\nicon = \"custom\"\nsource_command = \"echo a=9\"\nbar1 = \"{a}\"\n",
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        let extras = Extras::start("main", config.extras);
+        let mut live = LiveFaces::default();
+        assert_eq!(live.sync(true, extras.buttons(), 0, (182, 60)), 0);
+        assert!(extras.faces_since(0).is_none(), "nothing is read before");
+        extras.set_visible(true);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let faces = loop {
+            if let Some(faces) = extras.faces_since(live.custom_generation()) {
+                break faces;
+            }
+            assert!(Instant::now() < deadline, "no face came");
+            thread::sleep(Duration::from_millis(10));
+        };
+        live.set_custom(faces);
+        assert!(extras.faces_since(live.custom_generation()).is_none());
+        assert_eq!(live.sync(true, extras.buttons(), 0, (182, 60)), 1);
+        assert_eq!(live.sync(false, extras.buttons(), 0, (182, 60)), 0);
+        let mut pixels = vec![0; 200 * 60 * 4];
+        let bounds = Rectangle {
+            x: 10,
+            y: 0,
+            width: 182,
+            height: 60,
+        };
+        live.draw(&mut pixels, 200 * 4, 0, bounds, 200);
+        assert!(pixels[10 * 4..].iter().any(|&value| value != 0));
+        assert!(pixels[..10 * 4].iter().all(|&value| value == 0));
     }
 }

@@ -59,6 +59,12 @@ jobs:
           file "$binary"
           file "$binary" | grep -q 'static' || { echo "::error::not a static binary"; exit 1; }
           "$binary" --version
+          # A tag must be built from the source RELEASE-SOURCE records for it, so the
+          # published binary names itself plainly (a changed build says +modified).
+          if [ "$GITHUB_REF_TYPE" = tag ] && "$binary" --version | grep -q '+modified'; then
+            echo "::error::the source doesn't match RELEASE-SOURCE: record this build's fingerprint (CONTRIBUTING.md, Releasing)"
+            exit 1
+          fi
           "$binary" --print-default-config | "$binary" --check /dev/stdin || true
           "$binary" --preview -o preview.png
           file preview.png | grep -q 'PNG image data, 2170 x 196'

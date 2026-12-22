@@ -1,0 +1,70 @@
+# Emojis: hands. A tap puts one into the app you're in.
+#
+# Put emoji.sh in rows/, the folder above this one: it does the typing, and has a line for each kind
+# of desktop. The pictures come from your computer's own emoji font, Noto Color Emoji.
+#
+# To change one, put another emoji in both of its lines. It has to be a single character: flags, skin
+# tones and families are several, so as an image they need a PNG file (image = "~/Pictures/flag.png"),
+# but emoji.sh can put in any of them.
+
+title = "Hands"
+
+[[extras]]
+icon = "custom"
+side = "left"
+image = "👍"
+command = "sh ~/.config/fnstrip/rows/emoji.sh 👍"
+
+[[extras]]
+icon = "custom"
+side = "left"
+image = "👎"
+command = "sh ~/.config/fnstrip/rows/emoji.sh 👎"
+
+[[extras]]
+icon = "custom"
+side = "left"
+image = "👏"
+command = "sh ~/.config/fnstrip/rows/emoji.sh 👏"
+
+[[extras]]
+icon = "custom"
+side = "left"
+image = "🙏"
+command = "sh ~/.config/fnstrip/rows/emoji.sh 🙏"
+
+[[extras]]
+icon = "custom"
+side = "left"
+image = "👋"
+command = "sh ~/.config/fnstrip/rows/emoji.sh 👋"
+
+[[extras]]
+icon = "custom"
+side = "left"
+image = "💪"
+command = "sh ~/.config/fnstrip/rows/emoji.sh 💪"
+
+[[extras]]
+icon = "custom"
+side = "left"
+image = "🤞"
+command = "sh ~/.config/fnstrip/rows/emoji.sh 🤞"
+
+[[extras]]
+icon = "custom"
+side = "left"
+image = "👌"
+command = "sh ~/.config/fnstrip/rows/emoji.sh 👌"
+
+[[extras]]
+icon = "custom"
+side = "left"
+image = "🙌"
+command = "sh ~/.config/fnstrip/rows/emoji.sh 🙌"
+
+[[extras]]
+icon = "custom"
+side = "left"
+image = "🤝"
+command = "sh ~/.config/fnstrip/rows/emoji.sh 🤝"
