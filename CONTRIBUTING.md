@@ -57,7 +57,8 @@ Between releases the version ends in `-dev` (`0.8.0-dev` on the way to 0.8.0).
    `RELEASE-SOURCE`, replace the previous release's line with `<version> <fingerprint>`, and check that
    `cargo run --quiet -- --version` now names the build without `+modified`. Any later change
    to a file the fingerprint covers (see `build.rs`) means doing this again.
-3. Commit, wait for CI, then push an annotated tag `v<version>`. The release workflow refuses
+3. Commit, wait for CI, and run the Release workflow by hand on `main`, which tries everything but
+   publishing (a tag can't be moved afterwards). Then push an annotated tag `v<version>`. The release workflow refuses
    a tag whose build says `+modified`.
 
 By contributing, you agree your work is released under the project's MIT license.
