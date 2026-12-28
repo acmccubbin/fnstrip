@@ -68,7 +68,7 @@ jobs:
           fi
           "$binary" --print-default-config | "$binary" --check /dev/stdin || true
           "$binary" --preview -o preview.png
-          file preview.png | grep -q 'PNG image data, 2170 x 196'
+          file preview.png | grep -q 'PNG image data, 2170 x 264'
       - name: Package
         run: |
           mkdir dist
