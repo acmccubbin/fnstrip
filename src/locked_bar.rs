@@ -82,7 +82,7 @@ impl Opening {
 
 /// How much of `whole` has gone, from 0 to 1; None after its end.
 fn progress(since: Duration, whole: Duration) -> Option<f64> {
-    (since < whole).then(|| since.as_secs_f64() / whole.as_secs_f64())
+    (since < whole).then_some(since.as_secs_f64() / whole.as_secs_f64())
 }
 
 /// Draws the padlock's plate over a locked bar's Esc and sliders.
