@@ -1,13 +1,14 @@
 //! Checks what fnstrip needs on this machine: t1bridge, the renderer link, the config, the
 //! desktop provider, the tools it starts and the sensors its meters read.
 //!
-//! - `fnstrip` run in a terminal: the full report, then offers (each asked first, y/N) to
+//! - `fnstrip --setup`, or `fnstrip` in a terminal when it isn't set up yet: the full report, then offers (each asked first, y/N) to
 //!   write what's missing in your home folder, and to restart the service. It never
 //!   replaces a file of yours, except the installed fnstrip binary, and only when asked.
 //!   Anything that needs root (packages, kernel modules) is printed for you to run.
 //! - `fnstrip --check [config]`: the same report without questions; exits 1 on a problem.
 //! - At renderer start: the problems only, one line each, in the journal.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, OpenOptions};
@@ -17,14 +18,18 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::brightness::{self, Light};
-use crate::config::{self, Config, ConfigError, CustomSource, FileProblem};
+use crate::config::{
+    self, Config, ConfigError, CustomSource, FileProblem, LockedStatus, TouchActivity,
+};
 use crate::custom;
 use crate::desktop_provider::{
     self, DesktopCapabilities, PROVIDER_ENVIRONMENT, resolve_provider_path,
 };
 use crate::instance;
 use crate::live::CAMERA_DEVICE;
+use crate::lock;
 use crate::meters;
+use crate::saver_choice::{self, Choice};
 use crate::stock_slice::ExtraIcon;
 
 const SERVICE: &str = "t1-touchbar.service";
@@ -37,15 +42,21 @@ const T1_MACS: [&str; 4] = [
     "MacBookPro14,3",
 ];
 const GNOME_POWER: &str = "org.gnome.settings-daemon.plugins.power";
+const HELP_URL: &str = "https://github.com/acmccubbin/fnstrip/blob/main/TROUBLESHOOTING.md";
+/// What a graphical login starts, and what `t1-touchbar.service` stops with.
+const SESSION_TARGET: &str = "graphical-session.target";
+/// Programs that remap keys by taking the keyboard for themselves: t1bridge then sees no Fn.
+const KEY_REMAPPERS: [&str; 4] = ["keyd", "kanata", "xremap", "input-remapper"];
 const PROVIDER_SCRIPT: &str = include_str!("../contrib/desktop-provider/fnstrip-desktop-provider");
 const PROVIDER_NAME: &str = "fnstrip-desktop-provider";
 const DROP_IN_NAME: &str = "fnstrip-provider.conf";
+const PATH_DROP_IN_NAME: &str = "fnstrip-path.conf";
 const DROP_IN: &str =
     "[Service]\nEnvironment=T1BRIDGE_DESKTOP_PROVIDER=%h/.local/bin/fnstrip-desktop-provider\n";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Mode {
-    /// `fnstrip` in a terminal: report, then offer to fix.
+    /// `fnstrip --setup`: report, then offer to fix.
     Interactive,
     /// `fnstrip --check`: report only.
     Report,
@@ -73,7 +84,7 @@ enum Step {
     /// A new file (never replaces one).
     Write {
         path: PathBuf,
-        text: &'static str,
+        text: String,
         executable: bool,
     },
     /// This fnstrip binary, copied to `to` (replacing it: a new file, so a running copy
@@ -191,13 +202,18 @@ struct Service {
     active_state: String,
     main_pid: u32,
     environment: Vec<(String, String)>,
+    /// The targets that start it.
+    wanted_by: Vec<String>,
+    /// Its unit file.
+    fragment: PathBuf,
 }
 
 impl Service {
     fn query() -> Option<Self> {
         let output = Command::new("systemctl")
             .args(["--user", "show", "-p", "LoadState", "-p", "ActiveState"])
-            .args(["-p", "MainPID", "-p", "Environment", SERVICE])
+            .args(["-p", "MainPID", "-p", "Environment", "-p", "WantedBy"])
+            .args(["-p", "FragmentPath", SERVICE])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()
@@ -218,6 +234,10 @@ impl Service {
                 "LoadState" => value.clone_into(&mut service.load_state),
                 "ActiveState" => value.clone_into(&mut service.active_state),
                 "MainPID" => service.main_pid = value.parse().unwrap_or(0),
+                "WantedBy" => {
+                    service.wanted_by = value.split_whitespace().map(str::to_owned).collect();
+                }
+                "FragmentPath" => service.fragment = PathBuf::from(value),
                 "Environment" => {
                     service.environment = split_words(value)
                         .into_iter()
@@ -363,13 +383,16 @@ impl Machine {
             .map(|config| config.join("t1bridge/renderer"))
     }
 
-    fn drop_in(&self) -> Option<PathBuf> {
-        self.config_home.as_ref().map(|config| {
-            config
-                .join("systemd/user")
-                .join(format!("{SERVICE}.d"))
-                .join(DROP_IN_NAME)
-        })
+    /// The folder of the user's own systemd units.
+    fn units(&self) -> Option<PathBuf> {
+        self.config_home
+            .as_ref()
+            .map(|config| config.join("systemd/user"))
+    }
+
+    fn drop_in(&self, name: &str) -> Option<PathBuf> {
+        self.units()
+            .map(|units| units.join(format!("{SERVICE}.d")).join(name))
     }
 
     /// Whether `tool` is on the search path; if not, remembers it for the install line.
@@ -387,7 +410,7 @@ impl Machine {
             .this
             .as_deref()
             .map_or_else(|| "fnstrip".to_owned(), |path| path.display().to_string());
-        format!("run {program} in a terminal to set this up")
+        format!("run {program} --setup in a terminal to set this up")
     }
 }
 
@@ -519,6 +542,10 @@ fn build_finding(release: bool, version: &str, source: &str) -> Finding {
         good(format!(
             "fnstrip {version}, built from its release's source ({source})"
         ))
+    } else if crate::is_development(version) {
+        good(format!(
+            "fnstrip {version}+{source}: a development build, not a release"
+        ))
     } else {
         note(format!(
             "fnstrip {version}+modified.{source}: built from changed source, not {version}'s \
@@ -634,7 +661,82 @@ fn check_t1bridge(machine: &mut Machine) -> Vec<Finding> {
     }
     findings.push(check_renderer_link(machine));
     findings.extend(check_running(machine));
+    findings.extend(check_login_start(machine));
+    findings.extend(check_key_remappers(&running_programs()));
     findings
+}
+
+/// Rare, so it's only brought up once the service has stopped. t1bridge 0.1.12 stops it when
+/// you log out of the desktop, and starts it when your user services start. If those kept
+/// running in between (another device connected over SSH, lingering, or logging in again
+/// within seconds), nothing starts it again. (t1bridge pull requests 53 and 80.)
+fn check_login_start(machine: &mut Machine) -> Option<Finding> {
+    let service = machine.service.as_ref().filter(|service| service.found())?;
+    // Never enabled is another matter: the finding before this one says how.
+    if service.active_state != "inactive"
+        || service.wanted_by.is_empty()
+        || service.wanted_by.iter().any(|unit| unit == SESSION_TARGET)
+    {
+        return None;
+    }
+    let fragment = service.fragment.clone();
+    let link = machine
+        .units()?
+        .join(format!("{SESSION_TARGET}.wants"))
+        .join(SERVICE);
+    if fs::symlink_metadata(&link).is_ok() {
+        machine.needs_reload = true;
+        return Some(note(format!(
+            "{} is there, but systemd hasn't loaded it yet",
+            link.display()
+        )));
+    }
+    let finding = note(
+        "if this happened after you logged out of the desktop and back in, fnstrip can make the \
+         bar start with every login",
+    );
+    Some(if fragment.is_absolute() {
+        finding.offer(
+            format!(
+                "Start the bar with every login, by linking {} to {}?",
+                link.display(),
+                fragment.display()
+            ),
+            vec![Step::Link {
+                path: link,
+                target: fragment,
+            }],
+        )
+    } else {
+        finding.tell(format!(
+            "systemctl --user add-wants {SESSION_TARGET} {SERVICE}"
+        ))
+    })
+}
+
+/// The names of the programs running now, anyone's (cut to 15 characters by the kernel).
+fn running_programs() -> Vec<String> {
+    fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| fs::read_to_string(entry.path().join("comm")).ok())
+        .map(|name| name.trim_end().to_owned())
+        .collect()
+}
+
+/// A note, not a problem: it may be set to leave the built-in keyboard alone.
+fn check_key_remappers(programs: &[String]) -> Option<Finding> {
+    let found = KEY_REMAPPERS
+        .into_iter()
+        .find(|remapper| programs.iter().any(|program| program.starts_with(remapper)))?;
+    Some(
+        note(format!(
+            "{found} is running: if it remaps the built-in keyboard, T1Bridge can't see Fn, so \
+             the F-keys and your rows won't show"
+        ))
+        .tell(format!("if Fn does nothing: {HELP_URL}#fn-does-nothing")),
+    )
 }
 
 /// The fnstrip binary to link to: the installed one if it's this one, else this one
@@ -862,7 +964,7 @@ fn check_config(machine: &Machine, given: Option<&Path>) -> (Vec<Finding>, Confi
                     ),
                     vec![Step::Write {
                         path: path.clone(),
-                        text: config::DEFAULT_CONFIG,
+                        text: config::DEFAULT_CONFIG.to_owned(),
                         executable: false,
                     }],
                 )
@@ -1067,6 +1169,144 @@ fn check_controls(machine: &mut Machine) -> Vec<Finding> {
     findings
 }
 
+/// Whether the bar can tell that the computer is locked. `own`: the config is the user's, so
+/// its command may run.
+fn check_lock(machine: &Machine, config: &Config, own: bool) -> Finding {
+    if matches!(config.locked_status, LockedStatus::Command(_)) && !own {
+        return note("lock: locked_status wasn't run, as this isn't your own config");
+    }
+    let answer = lock::test(&config.locked_status, &machine.search);
+    lock_finding(answer, desktop().as_deref())
+}
+
+fn lock_finding(
+    answer: Option<(lock::Source, Result<bool, String>)>,
+    desktop: Option<&str>,
+) -> Finding {
+    let Some((source, answer)) = answer else {
+        return note(
+            "lock: off (locked_status), so your buttons work for anyone while the screen is locked",
+        );
+    };
+    let locked = match answer {
+        Ok(locked) => locked,
+        Err(error) => {
+            return problem(format!(
+                "lock: can't tell whether the screen is locked ({error}), so your buttons work for \
+                 anyone while it is"
+            ))
+            .tell("see locked_status in fnstrip --print-default-config");
+        }
+    };
+    let now = if locked { "locked" } else { "unlocked" };
+    match source {
+        lock::Source::Command => good(format!("lock: locked_status says {now}")),
+        lock::Source::Hyprland => good(format!("lock: Hyprland says {now}")),
+        // logind only repeats what the lock screen told it, and many tell it nothing.
+        lock::Source::Logind => note(format!(
+            "lock: {} doesn't say when it locks, except perhaps through logind (now: {now}). Lock \
+             the screen and look: if the bar doesn't show a padlock, your buttons work for anyone",
+            desktop.unwrap_or("your desktop")
+        ))
+        .tell("then set locked_status: see fnstrip --print-default-config"),
+    }
+}
+
+/// Whether the bar can go dark with the screen. `off`: what the kernel says.
+fn dark_finding(wanted: bool, off: Option<bool>) -> Finding {
+    match (wanted, off) {
+        (false, _) => good("screen off: the bar stays lit (dark_with_screen)".to_owned()),
+        (true, Some(off)) => good(format!(
+            "screen off: the bar goes dark too (the kernel says it's {} now)",
+            if off { "off" } else { "on" }
+        )),
+        (true, None) => note(
+            "screen off: the kernel doesn't say when, so the bar stays lit unless your desktop \
+             provider knows",
+        ),
+    }
+}
+
+/// Whether touching the bar counts as using the computer.
+fn touch_finding(how: &TouchActivity, hyprland: bool, desktop: Option<&str>) -> Finding {
+    match how {
+        TouchActivity::Off => {
+            good("touches: don't count as using the computer (touch_activity)".to_owned())
+        }
+        TouchActivity::Command(_) => {
+            good("touches: touch_activity tells your desktop about them".to_owned())
+        }
+        TouchActivity::Auto if hyprland => {
+            good("touches: count as using the computer, for Hyprland".to_owned())
+        }
+        TouchActivity::Auto => note(format!(
+            "touches: {} doesn't hear of them, so the screen can turn off while you only use the bar",
+            desktop.unwrap_or("your desktop")
+        ))
+        .tell("a command can tell it: see touch_activity in fnstrip --print-default-config"),
+    }
+}
+
+/// Whether the bar's screensaver can follow the desktop's. None: it's off.
+fn screen_findings(config: &Config, lock: Finding) -> Vec<Finding> {
+    let hyprland = lock::hyprland("j/version", |answer| {
+        answer.contains("version").then_some(())
+    });
+    let (hyprland, desktop) = (hyprland.is_some(), desktop());
+    let mut findings = vec![
+        lock,
+        dark_finding(config.dark_with_screen, crate::screen::off()),
+        touch_finding(&config.touch_activity, hyprland, desktop.as_deref()),
+    ];
+    let on_the_bar = saver_choice::path().and_then(|path| Choice::made_on_the_bar(config, &path));
+    findings.push(saver_finding(
+        config,
+        on_the_bar.as_ref(),
+        hyprland,
+        desktop.as_deref(),
+    ));
+    findings
+}
+
+fn saver_finding(
+    config: &Config,
+    on_the_bar: Option<&Choice>,
+    hyprland: bool,
+    desktop: Option<&str>,
+) -> Finding {
+    let configured = Choice::of(config);
+    let choice = on_the_bar.unwrap_or(&configured);
+    let chosen = if on_the_bar.is_some() {
+        "chosen on the bar"
+    } else {
+        "from the config"
+    };
+    let art = choice.look.art;
+    if !choice.on {
+        return good(format!(
+            "screensaver: off ({chosen}); hold Esc for 3 seconds, then Screensaver, to try them"
+        ));
+    }
+    let name = format!("screensaver: {}, {chosen}", art.name());
+    if art == config::SaverArt::Omarchy && !crate::bar_saver::effects::available() {
+        note(format!(
+            "{name}; Omarchy's text or its effects (ttfx) aren't here, so the bar shows plasma"
+        ))
+    } else if config.screensaver_status.is_some() {
+        good(format!("{name}; it runs when screensaver_status says so"))
+    } else if hyprland {
+        good(format!(
+            "{name}; it runs while Hyprland shows one, such as Omarchy's"
+        ))
+    } else {
+        note(format!(
+            "{name}, but fnstrip can't tell when {}'s runs, so it never starts by itself",
+            desktop.unwrap_or("your desktop")
+        ))
+        .tell("a command can tell it: see screensaver_status in fnstrip --print-default-config")
+    }
+}
+
 fn check_provider(machine: &mut Machine) -> Finding {
     match machine.provider.clone() {
         Some(value) => match resolve_provider_path(Some(&value)) {
@@ -1132,7 +1372,7 @@ fn tested_provider(
         ))
         .tell(format!(
             "to update it (if you changed it, merge your changes): mv '{0}' '{0}.old', then run \
-             fnstrip again",
+             fnstrip --setup",
             path.display()
         ));
     }
@@ -1160,7 +1400,7 @@ fn broken_provider(machine: &Machine, path: &Path) -> Finding {
         format!("Install fnstrip's desktop provider as {}?", path.display()),
         vec![Step::Write {
             path: path.to_owned(),
-            text: PROVIDER_SCRIPT,
+            text: PROVIDER_SCRIPT.to_owned(),
             executable: true,
         }],
     )
@@ -1185,7 +1425,7 @@ fn unusable_provider(path: &Path) -> Finding {
             "desktop provider {shown} is a folder, not a program: {hidden}"
         ))
         .tell(format!(
-            "move it away, then run fnstrip again to set it up: mv '{shown}' '{shown}.old'"
+            "move it away, then run fnstrip --setup: mv '{shown}' '{shown}.old'"
         )),
         Err(_) => problem(format!("desktop provider {shown} is missing: {hidden}")),
     }
@@ -1197,7 +1437,7 @@ fn missing_provider(machine: &mut Machine) -> Finding {
         let hint = machine.in_a_terminal();
         return finding.tell(hint);
     }
-    let (Some(bin), Some(drop_in)) = (machine.bin_dir(), machine.drop_in()) else {
+    let (Some(bin), Some(drop_in)) = (machine.bin_dir(), machine.drop_in(DROP_IN_NAME)) else {
         return finding;
     };
     if drop_in.exists() {
@@ -1218,13 +1458,13 @@ fn missing_provider(machine: &mut Machine) -> Finding {
     if !script.exists() {
         steps.push(Step::Write {
             path: script.clone(),
-            text: PROVIDER_SCRIPT,
+            text: PROVIDER_SCRIPT.to_owned(),
             executable: true,
         });
     }
     steps.push(Step::Write {
         path: drop_in.clone(),
-        text: DROP_IN,
+        text: DROP_IN.to_owned(),
         executable: false,
     });
     finding.offer(
@@ -1305,6 +1545,132 @@ fn check_extras(machine: &mut Machine, config: &Config) -> Vec<Finding> {
         findings.push(found);
     }
     findings
+}
+
+/// The program a button's command starts, if it's named without a path: what `PATH` is for.
+/// Only the first is looked at, so a longer script's others aren't checked.
+fn first_program(command: &str) -> Option<&str> {
+    let word = command.split_whitespace().find(|word| {
+        // NAME=value before a command sets a variable for it.
+        word.split_once('=')
+            .is_none_or(|(name, _)| !is_variable(name))
+    })?;
+    word.chars()
+        .all(|character| character.is_alphanumeric() || "._+-".contains(character))
+        .then_some(word)
+}
+
+fn is_variable(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(|first: char| first.is_ascii_digit())
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_')
+}
+
+/// The programs your buttons start that are on `ours` (this terminal's `PATH`) but not on
+/// `theirs` (the running bar's), and the folder each is in.
+fn unreachable_programs(
+    config: &Config,
+    ours: &OsStr,
+    theirs: &OsStr,
+) -> BTreeMap<String, PathBuf> {
+    config
+        .all_rows()
+        .flat_map(|(_, extras)| extras)
+        .flat_map(|extra| {
+            let source = match extra.custom.as_ref().map(|custom| &custom.source) {
+                Some(CustomSource::Command(command)) => Some(command.as_str()),
+                _ => None,
+            };
+            [
+                Some(extra.command.as_str()),
+                extra.status.as_deref(),
+                extra.at_login.as_deref(),
+                source,
+            ]
+        })
+        .flatten()
+        .filter_map(first_program)
+        .filter(|program| find_command(theirs, program).is_none())
+        .filter_map(|program| {
+            let path = find_command(ours, program)?;
+            let folder = path.parent().filter(|folder| folder.is_absolute())?;
+            Some((program.to_owned(), folder.to_owned()))
+        })
+        .collect()
+}
+
+/// `PATH` for a service, as a drop-in. systemd reads `%` and, in quotes, `\` and `"` specially.
+fn path_drop_in(path: &str) -> String {
+    let path = path
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('%', "%%");
+    format!("[Service]\nEnvironment=\"PATH={path}\"\n")
+}
+
+/// The bar can start before the desktop has set `PATH`, and then doesn't find commands that
+/// work in a terminal, such as those in `~/.local/bin`. (t1bridge issue 35.)
+fn check_commands(machine: &mut Machine, config: &Config) -> Option<Finding> {
+    let holder = instance::holder()?;
+    let environment = fs::read(format!("/proc/{}/environ", holder.pid)).ok()?;
+    let theirs = environment
+        .split(|byte| *byte == 0)
+        .find_map(|variable| variable.strip_prefix(b"PATH="))?;
+    let theirs = String::from_utf8(theirs.to_vec()).ok()?;
+    commands_finding(machine, config, &env::var_os("PATH")?, &theirs)
+}
+
+fn commands_finding(
+    machine: &mut Machine,
+    config: &Config,
+    ours: &OsStr,
+    theirs: &str,
+) -> Option<Finding> {
+    let missing = unreachable_programs(config, ours, OsStr::new(theirs));
+    if missing.is_empty() {
+        return None;
+    }
+    let names: Vec<&str> = missing.keys().map(String::as_str).collect();
+    let mut folders: Vec<String> = missing
+        .values()
+        .map(|folder| folder.display().to_string())
+        .collect();
+    folders.sort_unstable();
+    folders.dedup();
+    let folders = folders.join(":");
+    let finding = problem(format!(
+        "your buttons use {}, which the running bar can't find: {folders} isn't on its PATH \
+         (it may have started before your desktop set it)",
+        names.join(", ")
+    ));
+    let set = machine
+        .service
+        .as_ref()
+        .and_then(|service| service.variable("PATH"));
+    if set.is_some() {
+        return Some(finding.tell(format!(
+            "add {folders} to the PATH set for the service (systemctl --user cat {SERVICE} shows \
+             where), then restart it"
+        )));
+    }
+    let drop_in = machine.drop_in(PATH_DROP_IN_NAME)?;
+    if drop_in.exists() {
+        machine.needs_reload = true;
+        return Some(finding.tell(format!(
+            "{} is there, but the service hasn't loaded it yet",
+            drop_in.display()
+        )));
+    }
+    Some(finding.offer(
+        format!("Add {folders} to the bar's PATH, in {}?", drop_in.display()),
+        vec![Step::Write {
+            path: drop_in,
+            text: path_drop_in(&format!("{theirs}:{folders}")),
+            executable: false,
+        }],
+    ))
 }
 
 /// How many of a source's names a finding lists.
@@ -1397,6 +1763,47 @@ fn check_custom(machine: &Machine, config: &Config, own: bool) -> Vec<Finding> {
         .collect()
 }
 
+// ---- At a glance -------------------------------------------------------------------------
+
+/// What plain `fnstrip` says once it's set up, instead of checking everything (which runs
+/// your buttons' commands). None if this fnstrip isn't the one set up as the renderer, such as
+/// a new download: then it's here to be installed.
+#[must_use]
+pub fn at_a_glance() -> Option<String> {
+    let config_home = env::var_os("XDG_CONFIG_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| Some(PathBuf::from(env::var_os("HOME")?).join(".config")))?;
+    let this = env::current_exe().ok()?;
+    let renderer = config_home.join("t1bridge/renderer");
+    if !same_file(&renderer, &this) && !same_contents(&renderer, &this) {
+        return None;
+    }
+    let running = instance::holder().map(|holder| holder.version);
+    Some(glance(crate::BUILD, running.as_deref()))
+}
+
+/// `running`: the version of the fnstrip that draws the bar, if one does.
+fn glance(this: &str, running: Option<&str>) -> String {
+    let state = match running {
+        Some(version) if version == this => format!("fnstrip {this} is running."),
+        Some(version) => format!(
+            "fnstrip {this} is installed, but {version} is still running: restart it to change over."
+        ),
+        None => format!(
+            "fnstrip {this} is set up, but isn't running: fnstrip --setup finds out why, and \
+             offers to start it."
+        ),
+    };
+    format!(
+        "{state}\n\n\
+         \x20 fnstrip --check      check everything\n\
+         \x20 fnstrip --setup      check, and offer to fix what's missing\n\
+         \x20 fnstrip --restart    restart the bar\n\
+         \x20 fnstrip --help       all the options"
+    )
+}
+
 // ---- Running it ------------------------------------------------------------------------------
 
 /// Runs the checks in `mode`, with the config at `given` instead of the user's (`--check
@@ -1427,10 +1834,27 @@ pub fn run(mode: Mode, given: Option<&Path>) -> bool {
         title: "Controls row",
         findings: check_controls(&mut machine),
     });
+    let lock = check_lock(&machine, &config, given.is_none());
+    if mode == Mode::Startup {
+        if lock.level == Level::Problem {
+            sections.push(Section {
+                title: "Screen",
+                findings: vec![lock],
+            });
+        }
+    } else {
+        sections.push(Section {
+            title: "Screen",
+            findings: screen_findings(&config, lock),
+        });
+    }
     let mut extras = check_extras(&mut machine, &config);
     if mode != Mode::Startup {
         // The renderer reads them itself, and logs what it can't.
         extras.extend(check_custom(&machine, &config, given.is_none()));
+        if given.is_none() {
+            extras.extend(check_commands(&mut machine, &config));
+        }
     }
     sections.push(Section {
         title: "Extras row",
@@ -1488,6 +1912,8 @@ pub fn startup_findings() -> Vec<String> {
     let config = Config::load_quietly();
     let mut findings = check_controls(&mut machine);
     findings.extend(check_extras(&mut machine, &config));
+    let lock = check_lock(&machine, &config, true);
+    findings.extend((lock.level == Level::Problem).then_some(lock));
     findings
         .into_iter()
         .filter(|finding| finding.level != Level::Good)
@@ -1573,7 +1999,7 @@ fn print(sections: &[Section], mode: Mode) {
                     println!("      → fnstrip can do this for you (below)");
                 }
                 Some(Fix::Offer { .. }) => {
-                    println!("      → run fnstrip without --check to set this up");
+                    println!("      → run fnstrip --setup to set this up");
                 }
                 None => {}
             }
@@ -1612,8 +2038,8 @@ fn fix(machine: &mut Machine, sections: Vec<Section>) {
                 Ok(done) => {
                     println!("  ✓ {}", machine.shown(&done));
                     changed = true;
-                    if let Step::Write { path, .. } = &step
-                        && path.ends_with(DROP_IN_NAME)
+                    if let Step::Write { path, .. } | Step::Link { path, .. } = &step
+                        && machine.units().is_some_and(|units| path.starts_with(units))
                     {
                         machine.needs_reload = true;
                     }
@@ -1641,7 +2067,7 @@ fn fix(machine: &mut Machine, sections: Vec<Section>) {
     )) {
         let reload = !machine.needs_reload || systemctl(&["daemon-reload"]);
         if reload && systemctl(&["restart", SERVICE]) {
-            println!("  ✓ restarted; run fnstrip again to check it's running");
+            println!("  ✓ restarted; fnstrip --check says whether it's running");
         }
     } else {
         let reload = if machine.needs_reload {
@@ -1794,6 +2220,153 @@ mod tests {
     }
 
     #[test]
+    fn a_bar_stopped_by_logging_out_is_offered_a_start_with_every_login() {
+        let home = env::temp_dir().join(format!("fnstrip-login-{}", std::process::id()));
+        let mut machine = Machine::find(Mode::Report);
+        machine.config_home = Some(home.join(".config"));
+        machine.needs_reload = false;
+        let shown = |state: &str, wanted_by: &str| {
+            Some(Service::parse(&format!(
+                "LoadState=loaded\nActiveState={state}\nWantedBy={wanted_by}\nFragmentPath=/usr/lib/t1-touchbar.service\n"
+            )))
+        };
+        machine.service = shown("inactive", "default.target graphical-session.target");
+        assert!(check_login_start(&mut machine).is_none());
+        // Nothing to say while the bar runs, or if the service was never enabled.
+        machine.service = shown("active", "default.target");
+        assert!(check_login_start(&mut machine).is_none());
+        machine.service = shown("inactive", "");
+        assert!(check_login_start(&mut machine).is_none());
+        machine.service = Some(Service::parse("LoadState=not-found\n"));
+        assert!(check_login_start(&mut machine).is_none());
+
+        machine.service = shown("inactive", "default.target");
+        let finding = check_login_start(&mut machine).unwrap();
+        assert_eq!(finding.level, Level::Note);
+        let Some(Fix::Offer { steps, .. }) = finding.fix else {
+            panic!("no offer");
+        };
+        apply(&steps[0]).unwrap();
+        let link =
+            home.join(".config/systemd/user/graphical-session.target.wants/t1-touchbar.service");
+        assert_eq!(
+            fs::read_link(link).unwrap(),
+            Path::new("/usr/lib/t1-touchbar.service")
+        );
+        // Made, but not loaded: say so rather than offer it again.
+        assert!(!machine.needs_reload);
+        let finding = check_login_start(&mut machine).unwrap();
+        fs::remove_dir_all(&home).unwrap();
+        assert!(finding.fix.is_none() && machine.needs_reload);
+    }
+
+    #[test]
+    fn a_glance_says_whether_the_bar_runs() {
+        let running = glance("0.7.0", Some("0.7.0"));
+        assert!(
+            running.starts_with("fnstrip 0.7.0 is running.\n"),
+            "{running}"
+        );
+        let older = glance("0.7.0", Some("0.6.0"));
+        assert!(older.contains("0.6.0 is still running"), "{older}");
+        let stopped = glance("0.7.0", None);
+        assert!(
+            stopped.contains("isn't running: fnstrip --setup"),
+            "{stopped}"
+        );
+        for text in [running, older, stopped] {
+            assert!(text.contains("\n  fnstrip --check "), "{text}");
+        }
+    }
+
+    #[test]
+    fn key_remappers_are_named() {
+        let programs = |names: &[&str]| {
+            names
+                .iter()
+                .map(|&name| name.to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert!(check_key_remappers(&programs(&["bash", "systemd", "mykeyd"])).is_none());
+        let finding = check_key_remappers(&programs(&["bash", "input-remapper-"])).unwrap();
+        assert_eq!(finding.level, Level::Note);
+        assert!(finding.text.starts_with("input-remapper is running"));
+        // This test is running, so the list isn't empty.
+        assert!(!running_programs().is_empty());
+    }
+
+    #[test]
+    fn finds_the_program_a_command_starts() {
+        assert_eq!(first_program("webcam toggle"), Some("webcam"));
+        assert_eq!(first_program("A=1 B_2=x wg-toggle"), Some("wg-toggle"));
+        for other in [
+            "",
+            "  ",
+            "~/bin/x",
+            "/usr/bin/x",
+            "$HOME/x",
+            "'a b'",
+            "(x)",
+            "A=1",
+        ] {
+            assert_eq!(first_program(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn commands_the_bar_cannot_find_are_offered_a_path() {
+        let home = env::temp_dir().join(format!("fnstrip-path-{}", std::process::id()));
+        let bin = home.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(bin.join("my-toggle"), "").unwrap();
+        fs::set_permissions(bin.join("my-toggle"), fs::Permissions::from_mode(0o755)).unwrap();
+        let mut machine = Machine::find(Mode::Report);
+        machine.config_home = Some(home.join(".config"));
+        machine.service = Some(Service::default());
+        let (config, problems) = Config::parse(
+            "[[extras]]\nicon = \"vpn\"\ncommand = \"my-toggle on\"\nstatus = \"nowhere-at-all\"\n",
+        );
+        assert!(problems.is_empty());
+        let ours = bin.as_os_str();
+
+        // On the bar's PATH too: nothing to say. Nor about what isn't found anywhere.
+        let both = format!("/none:{}", bin.display());
+        assert!(commands_finding(&mut machine, &config, ours, &both).is_none());
+
+        let finding = commands_finding(&mut machine, &config, ours, "/none").unwrap();
+        assert!(
+            finding.text.contains("use my-toggle, which"),
+            "{}",
+            finding.text
+        );
+        let Some(Fix::Offer { steps, .. }) = finding.fix else {
+            panic!("no offer");
+        };
+        let [Step::Write { path, text, .. }] = steps.as_slice() else {
+            panic!("{steps:?}");
+        };
+        assert!(path.ends_with("t1-touchbar.service.d/fnstrip-path.conf"));
+        assert_eq!(
+            *text,
+            format!("[Service]\nEnvironment=\"PATH=/none:{}\"\n", bin.display())
+        );
+
+        // A PATH someone set is theirs to change.
+        machine.service = Some(Service::parse("Environment=PATH=/none\n"));
+        let finding = commands_finding(&mut machine, &config, ours, "/none").unwrap();
+        fs::remove_dir_all(&home).unwrap();
+        assert!(matches!(finding.fix, Some(Fix::Tell(_))));
+    }
+
+    #[test]
+    fn a_path_is_escaped_for_systemd() {
+        assert_eq!(
+            path_drop_in("/a b/%h:/c\"d\\e"),
+            "[Service]\nEnvironment=\"PATH=/a b/%%h:/c\\\"d\\\\e\"\n"
+        );
+    }
+
+    #[test]
     fn config_problems_are_listed_by_line() {
         let directory = env::temp_dir().join(format!("fnstrip-doctor-{}", std::process::id()));
         fs::create_dir_all(&directory).unwrap();
@@ -1845,6 +2418,16 @@ mod tests {
     #[test]
     fn startup_check_runs_without_systemd_or_questions() {
         let _ = run(Mode::Startup, None);
+    }
+
+    #[test]
+    fn says_whether_the_bar_can_lock() {
+        let level = |answer| lock_finding(answer, Some("sway")).level;
+        let failed = Err("no".to_owned());
+        assert_eq!(level(None), Level::Note);
+        assert_eq!(level(Some((lock::Source::Command, failed))), Level::Problem);
+        assert_eq!(level(Some((lock::Source::Hyprland, Ok(true)))), Level::Good);
+        assert_eq!(level(Some((lock::Source::Logind, Ok(false)))), Level::Note);
     }
 
     #[test]
@@ -1903,6 +2486,15 @@ mod tests {
                 .starts_with("fnstrip 0.6.0+modified.0123456789abcdef"),
             "{}",
             modified.text
+        );
+        let development = build_finding(false, "0.7.0-dev", "0123456789abcdef");
+        assert_eq!(development.level, Level::Good);
+        assert!(
+            development
+                .text
+                .starts_with("fnstrip 0.7.0-dev+0123456789abcdef: a development build"),
+            "{}",
+            development.text
         );
     }
 
@@ -2102,6 +2694,39 @@ mod tests {
             assert_eq!(shorten_home(text, &homes), shown);
         }
         assert_eq!(shorten_home("/usr/bin", &[PathBuf::from("/")]), "/usr/bin");
+    }
+
+    /// Elsewhere than on Hyprland these are worth knowing, but nothing's broken.
+    #[test]
+    fn what_a_desktop_cant_do_is_a_note_not_a_problem() {
+        let auto = TouchActivity::Auto;
+        assert_eq!(touch_finding(&auto, true, None).level, Level::Good);
+        let elsewhere = touch_finding(&auto, false, Some("GNOME"));
+        assert_eq!(elsewhere.level, Level::Note);
+        assert!(elsewhere.text.contains("GNOME"));
+        assert_eq!(
+            touch_finding(&TouchActivity::Off, false, None).level,
+            Level::Good
+        );
+        assert_eq!(dark_finding(true, None).level, Level::Note);
+        assert_eq!(dark_finding(true, Some(true)).level, Level::Good);
+        assert_eq!(dark_finding(false, None).level, Level::Good);
+        let mut config = Config::default();
+        assert!(
+            saver_finding(&config, None, false, None)
+                .text
+                .contains("off (from")
+        );
+        let mut choice = Choice::of(&config);
+        choice.on = true;
+        let finding = saver_finding(&config, Some(&choice), true, None);
+        assert!(finding.text.contains("plasma, chosen on the bar"));
+        config.screensaver = Some((config::SaverArt::Plasma, 100));
+        let level = |config: &Config, hyprland| saver_finding(config, None, hyprland, None).level;
+        assert_eq!(level(&config, true), Level::Good);
+        assert_eq!(level(&config, false), Level::Note);
+        config.screensaver_status = Some("true".to_owned());
+        assert_eq!(level(&config, false), Level::Good);
     }
 
     #[test]

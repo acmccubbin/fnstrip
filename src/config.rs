@@ -40,9 +40,235 @@ pub struct Config {
     pub theme: Theme,
     /// The temperature meter in °F (`temperature_unit = "f"`); °C by default.
     pub fahrenheit: bool,
+    /// How to tell that the computer is locked, which locks the bar (`locked_status`).
+    pub locked_status: LockedStatus,
+    /// The bar is dark while the screen is off (`dark_with_screen = "on"`, the default).
+    pub dark_with_screen: bool,
+    /// What the bar shows while the desktop's screensaver runs (`screensaver`); None: the bar.
+    /// With its speed in percent.
+    pub screensaver: Option<(SaverArt, u32)>,
+    /// Its colours (`screensaver_colors`).
+    pub screensaver_colors: SaverColours,
+    /// The only effects `"omarchy"` may show (`screensaver_effects`); empty: fnstrip's choice.
+    pub screensaver_effects: Vec<String>,
+    /// The command that says whether it runs (`screensaver_status`); None: Hyprland is asked.
+    pub screensaver_status: Option<String>,
+    /// How the desktop hears that the bar is being touched (`touch_activity`).
+    pub touch_activity: TouchActivity,
+    /// The locked bar's clock, in `date`'s format (`locked_clock`); empty: none.
+    pub locked_clock: String,
     /// Settings that only a file in `rows/` has.
     pub row: RowSettings,
 }
+
+/// What says whether the computer is locked.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum LockedStatus {
+    /// Hyprland, or else logind's `LockedHint`.
+    #[default]
+    Auto,
+    /// Nothing: the bar never locks.
+    Off,
+    /// A command, run with `sh -c`: exit status 0 means locked.
+    Command(String),
+}
+
+const SAVER_STATUS: &str = "screensaver_status must be \"auto\" or a command";
+
+const SAVERS: &str = "screensaver must be \"off\", \"plasma\", \"ribbons\", \"starfield\", \"fire\" \
+                      or \"omarchy\"; all but the last can have a speed, such as \"plasma:0.5\"";
+
+/// One of the bar's screensavers and its speed in percent, such as `plasma:0.5`.
+pub(crate) fn saver_art(text: &str) -> Option<(SaverArt, u32)> {
+    let (name, speed) = text.split_once(':').unwrap_or((text, "1"));
+    let art = SaverArt::ALL.into_iter().find(|art| art.name() == name)?;
+    if art == SaverArt::Omarchy && text != name {
+        return None;
+    }
+    Some((art, saver_speed(speed)?))
+}
+
+/// As [`saver_art`] reads it.
+pub(crate) fn saver_art_text((art, speed): (SaverArt, u32)) -> String {
+    let name = art.name();
+    match (speed / 100, speed % 100) {
+        (1, 0) => name.to_owned(),
+        (whole, part) => format!("{name}:{whole}.{part:02}"),
+    }
+}
+
+/// From 0.1 to 8, in percent.
+pub(crate) fn saver_speed(text: &str) -> Option<u32> {
+    let (whole, part) = text.split_once('.').unwrap_or((text, "0"));
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    if !digits(whole) || !digits(part) || part.len() > 2 {
+        return None;
+    }
+    let part: u32 = format!("{part:0<2}").parse().ok()?;
+    let percent = whole.parse::<u32>().ok()?.checked_mul(100)? + part;
+    (10..=800).contains(&percent).then_some(percent)
+}
+
+/// `#rrggbb` as red, green, blue.
+pub(crate) fn hex_colour(text: &str) -> Option<[u8; 3]> {
+    crate::theme::parse_hex(text).map(|colour| [colour.red, colour.green, colour.blue])
+}
+
+/// `screensaver_colors`.
+pub(crate) fn saver_colours(text: &str) -> Result<SaverColours, String> {
+    if let Some(named) = SaverColours::named(text.trim()) {
+        return Ok(named);
+    }
+    let colours: Option<Vec<_>> = text.split_whitespace().map(hex_colour).collect();
+    colours
+        .filter(|colours| !colours.is_empty())
+        .map(SaverColours::These)
+        .ok_or_else(|| {
+            "screensaver_colors must be \"auto\", \"rainbow\", \"ocean\", \"sunset\", \"theme\", or \
+             colours with spaces between them, such as \"#1a1b26 #7aa2f7\""
+                .to_owned()
+        })
+}
+
+/// The names in `screensaver_effects`; none for "auto".
+fn effect_names(names: &str) -> Result<Vec<String>, String> {
+    let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || " :.".contains(c);
+    if !names.chars().all(plain) {
+        return Err(
+            "screensaver_effects must be \"auto\" or names of effects, with spaces between them, \
+             such as \"rain beams\""
+                .into(),
+        );
+    }
+    let names = names.split_whitespace().filter(|name| *name != "auto");
+    Ok(names.map(str::to_owned).collect())
+}
+
+/// The colours of the bar's screensavers.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SaverColours {
+    /// Each its own.
+    Own,
+    /// Those of the bar's theme.
+    Theme,
+    /// Red, green, blue.
+    These(Vec<[u8; 3]>),
+}
+
+const OCEAN: [[u8; 3]; 5] = [
+    [2, 11, 58],
+    [3, 83, 164],
+    [18, 181, 166],
+    [72, 202, 228],
+    [90, 44, 160],
+];
+const SUNSET: [[u8; 3]; 4] = [[43, 10, 61], [181, 23, 158], [255, 93, 58], [255, 182, 39]];
+const RAINBOW: [[u8; 3]; 6] = [
+    [255, 26, 26],
+    [255, 255, 26],
+    [26, 255, 26],
+    [26, 255, 255],
+    [26, 26, 255],
+    [255, 26, 255],
+];
+
+impl SaverColours {
+    /// In the order the bar's Screensaver page has them.
+    pub const NAMES: [&'static str; 5] = ["auto", "rainbow", "ocean", "sunset", "theme"];
+
+    /// "yours": colours that have no name.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        Self::NAMES
+            .into_iter()
+            .find(|name| Self::named(name).as_ref() == Some(self))
+            .unwrap_or("yours")
+    }
+
+    /// As in the config.
+    pub(crate) fn text(&self) -> String {
+        match self {
+            Self::These(colours) if self.name() == "yours" => colours
+                .iter()
+                .map(|[red, green, blue]| format!("#{red:02x}{green:02x}{blue:02x}"))
+                .collect::<Vec<_>>()
+                .join(" "),
+            _ => self.name().to_owned(),
+        }
+    }
+
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "auto" => Self::Own,
+            "theme" => Self::Theme,
+            "ocean" => Self::These(OCEAN.to_vec()),
+            "sunset" => Self::These(SUNSET.to_vec()),
+            "rainbow" => Self::These(RAINBOW.to_vec()),
+            _ => return None,
+        })
+    }
+}
+
+/// The bar's screensavers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SaverArt {
+    Plasma,
+    Ribbons,
+    Starfield,
+    Fire,
+    /// Omarchy's own text and effects.
+    Omarchy,
+}
+
+impl SaverArt {
+    /// In the order the bar's Screensaver page has them.
+    pub const ALL: [Self; 5] = [
+        Self::Plasma,
+        Self::Ribbons,
+        Self::Starfield,
+        Self::Fire,
+        Self::Omarchy,
+    ];
+
+    /// As the config has it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Plasma => "plasma",
+            Self::Ribbons => "ribbons",
+            Self::Starfield => "starfield",
+            Self::Fire => "fire",
+            Self::Omarchy => "omarchy",
+        }
+    }
+
+    /// As its button has it.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Plasma => "Plasma",
+            Self::Ribbons => "Ribbons",
+            Self::Starfield => "Starfield",
+            Self::Fire => "Fire",
+            Self::Omarchy => "Omarchy",
+        }
+    }
+}
+
+/// What a touch of the bar does so that it counts as using the computer.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum TouchActivity {
+    /// Starts Hyprland's idle timers afresh; nothing on other desktops.
+    #[default]
+    Auto,
+    Off,
+    /// A command, run with `sh -c`.
+    Command(String),
+}
+
+/// Hours and minutes, 0 to 24.
+const DEFAULT_CLOCK: &str = "%H:%M";
 
 /// What a file in `rows/` says about its row, above its buttons.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -112,6 +338,8 @@ impl RowConfig {
     }
 }
 
+/// What `opens` calls the bar's Screensaver page, unless a row has that name.
+pub const SAVER_ROW: &str = "screensaver";
 /// What `opens` calls the row in `config.toml` itself.
 pub const MAIN_ROW: &str = "main";
 
@@ -228,6 +456,14 @@ impl Default for Config {
             rows: Vec::new(),
             theme: Theme::DEFAULT,
             fahrenheit: false,
+            locked_status: LockedStatus::Auto,
+            locked_clock: DEFAULT_CLOCK.to_owned(),
+            touch_activity: TouchActivity::Auto,
+            dark_with_screen: true,
+            screensaver: None,
+            screensaver_colors: SaverColours::Own,
+            screensaver_effects: Vec::new(),
+            screensaver_status: None,
             row: RowSettings::default(),
         }
     }
@@ -433,7 +669,7 @@ impl Config {
                 let targets = extras.iter().filter_map(|extra| extra.opens.as_deref());
                 targets.map(move |target| (file, target))
             })
-            .filter(|(_, target)| !known.contains(target))
+            .filter(|(_, target)| !known.contains(target) && *target != SAVER_ROW)
             .map(|(file, target)| FileProblem {
                 path: file.to_owned(),
                 message: format!(
@@ -600,6 +836,66 @@ impl Config {
                 };
             }
             "startup_animation" => self.startup_animation = value.on_off(key)?,
+            "screensaver" => {
+                self.screensaver = match value {
+                    Value::Bool(false) => None,
+                    value => match value.text(key)?.as_str() {
+                        "off" => None,
+                        name => Some(saver_art(name).ok_or(SAVERS)?),
+                    },
+                };
+            }
+            "screensaver_colors" => self.screensaver_colors = saver_colours(&value.text(key)?)?,
+            "screensaver_effects" => {
+                self.screensaver_effects = effect_names(&value.text(key)?)?;
+            }
+            "screensaver_status" => {
+                self.screensaver_status = match value.text(key)?.trim() {
+                    "auto" => None,
+                    "" | "on" | "off" => return Err(SAVER_STATUS.into()),
+                    command => Some(command.to_owned()),
+                };
+            }
+            "dark_with_screen" => self.dark_with_screen = value.on_off(key)?,
+            "locked_status" => {
+                self.locked_status = match value {
+                    Value::Bool(false) => LockedStatus::Off,
+                    value => match value.text(key)?.trim() {
+                        "auto" => LockedStatus::Auto,
+                        "off" => LockedStatus::Off,
+                        "" | "on" => {
+                            return Err(
+                                "locked_status must be \"auto\", \"off\" or a command".into()
+                            );
+                        }
+                        command => LockedStatus::Command(command.to_owned()),
+                    },
+                };
+            }
+            "touch_activity" => {
+                self.touch_activity = match value {
+                    Value::Bool(false) => TouchActivity::Off,
+                    value => match value.text(key)?.trim() {
+                        "auto" => TouchActivity::Auto,
+                        "off" => TouchActivity::Off,
+                        "" | "on" => {
+                            return Err(
+                                "touch_activity must be \"auto\", \"off\" or a command".into()
+                            );
+                        }
+                        command => TouchActivity::Command(command.to_owned()),
+                    },
+                };
+            }
+            "locked_clock" => {
+                self.locked_clock = match value {
+                    Value::Bool(false) => String::new(),
+                    value => match value.text(key)?.trim() {
+                        "off" => String::new(),
+                        format => format.to_owned(),
+                    },
+                };
+            }
             "title" => self.row.title = Some(value.text(key)?),
             "menu" => self.row.menu = value.on_off(key)?,
             // Until 0.3: Fn gestures for the test screen and themes, which are on the
@@ -930,8 +1226,21 @@ impl PartialExtra {
                 self.custom.push((key.to_owned(), text));
                 return Ok(());
             }
-            "default_row" | "startup_animation" | "debug_gestures" | "temperature_unit"
-            | "title" | "menu" | "theme" => {
+            "default_row"
+            | "startup_animation"
+            | "debug_gestures"
+            | "temperature_unit"
+            | "title"
+            | "menu"
+            | "theme"
+            | "locked_status"
+            | "locked_clock"
+            | "touch_activity"
+            | "dark_with_screen"
+            | "screensaver"
+            | "screensaver_effects"
+            | "screensaver_colors"
+            | "screensaver_status" => {
                 return Err(format!(
                     "`{key}` belongs above the first [[extras]], not inside one"
                 ));
@@ -1367,6 +1676,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_lock_settings_take_words_or_a_command_and_a_clock() {
+        let parse = |text: &str| {
+            let (config, problems) = Config::parse(text);
+            assert!(problems.is_empty(), "{problems:?}");
+            (config.locked_status, config.locked_clock)
+        };
+        assert_eq!(parse(""), (LockedStatus::Auto, "%H:%M".to_owned()));
+        assert_eq!(parse("locked_status = \"off\"").0, LockedStatus::Off);
+        assert_eq!(parse("locked_status = false").0, LockedStatus::Off);
+        assert_eq!(
+            parse("locked_status = \"pidof swaylock\"").0,
+            LockedStatus::Command("pidof swaylock".to_owned())
+        );
+        assert_eq!(parse("locked_clock = \"%-I:%M %p\"").1, "%-I:%M %p");
+        assert_eq!(parse("locked_clock = \"off\"").1, "");
+        let touch = |text: &str| Config::parse(text).0.touch_activity;
+        assert_eq!(touch(""), TouchActivity::Auto);
+        assert_eq!(touch("touch_activity = \"off\""), TouchActivity::Off);
+        assert_eq!(touch("touch_activity = false"), TouchActivity::Off);
+        assert_eq!(
+            touch("touch_activity = \"xset s reset\""),
+            TouchActivity::Command("xset s reset".to_owned())
+        );
+        let (config, problems) = Config::parse("locked_status = \"\"");
+        assert_eq!(problems.len(), 1);
+        assert_eq!(config.locked_status, LockedStatus::Auto);
+    }
+
     /// Configs people have must keep working, and keep meaning the same. If this fails, change
     /// the code, not these files: something new belongs in a new setting.
     #[test]
@@ -1412,7 +1750,32 @@ mod tests {
                 assert_eq!(extra.interface, interface);
             }
         }
-        assert_eq!(seen, 4);
+        assert_eq!(seen, 5);
+    }
+
+    /// The same promise, for what 0.7.0 added.
+    #[test]
+    fn settings_of_0_7_0_still_work() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/configs/v0.7.0/config.toml");
+        let (config, problems) = Config::read_from(&file);
+        assert!(problems.is_empty(), "{problems:?}");
+        let command = |text: &str| text.to_owned();
+        assert_eq!(
+            config.locked_status,
+            LockedStatus::Command(command("is-locked"))
+        );
+        assert_eq!(config.locked_clock, "%-I:%M %p");
+        assert!(!config.dark_with_screen);
+        assert_eq!(
+            config.touch_activity,
+            TouchActivity::Command(command("tell-desktop"))
+        );
+        assert_eq!(config.screensaver, Some((SaverArt::Plasma, 200)));
+        let colours = SaverColours::These(vec![[1, 2, 3], [255, 254, 253]]);
+        assert_eq!(config.screensaver_colors, colours);
+        assert_eq!(config.screensaver_effects, ["rain:3", "beams"]);
+        assert_eq!(config.screensaver_status.as_deref(), Some("saver-runs"));
+        assert_eq!(config.extras[0].opens.as_deref(), Some(SAVER_ROW));
     }
 
     /// The same promise, for what 0.6.0 added: custom buttons, rows, subrows and the menu.
@@ -1601,6 +1964,55 @@ mod tests {
         assert!(!clean("startup_animation = false").startup_animation);
         assert!(clean("").startup_animation);
         assert!(Config::default_config().startup_animation);
+        assert!(!clean("dark_with_screen = \"off\"").dark_with_screen);
+        assert!(clean("").dark_with_screen);
+        assert_eq!(clean("").screensaver, None);
+        assert_eq!(clean("screensaver = \"off\"").screensaver, None);
+        assert_eq!(
+            clean("screensaver = \"plasma\"").screensaver,
+            Some((SaverArt::Plasma, 100))
+        );
+        assert_eq!(
+            clean("screensaver = \"fire:0.5\"").screensaver,
+            Some((SaverArt::Fire, 50))
+        );
+        for wrong in ["fire:0", "fire:9", "fire:", "fire:x", "omarchy:2"] {
+            assert!(saver_art(wrong).is_none(), "{wrong}");
+        }
+        assert_eq!(saver_speed("1.25"), Some(125));
+        for (name, colours) in [("auto", SaverColours::Own), ("theme", SaverColours::Theme)] {
+            let config = clean(&format!("screensaver_colors = \"{name}\""));
+            assert_eq!(config.screensaver_colors, colours);
+        }
+        assert_eq!(
+            clean("screensaver_colors = \"#010203 #ffffff\"").screensaver_colors,
+            SaverColours::These(vec![[1, 2, 3], [255; 3]])
+        );
+        assert!(
+            problem("screensaver_colors = \"blue\"")
+                .1
+                .contains("colours")
+        );
+        assert!(saver_colours("").is_err());
+        assert!(
+            clean("screensaver_effects = \"auto\"")
+                .screensaver_effects
+                .is_empty()
+        );
+        assert_eq!(
+            clean("screensaver_effects = \"rain  beams\"").screensaver_effects,
+            ["rain", "beams"]
+        );
+        assert!(
+            problem("screensaver_effects = \"--help\"")
+                .1
+                .contains("names")
+        );
+        assert!(problem("screensaver = \"lava\"").1.contains("plasma"));
+        assert_eq!(
+            clean("screensaver_status = \"pidof -q saver\"").screensaver_status,
+            Some("pidof -q saver".to_owned())
+        );
         assert!(
             problem("debug_gestures = \"yes\"")
                 .1

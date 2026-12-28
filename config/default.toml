@@ -22,11 +22,86 @@
 # The About page (hold Esc for 3 seconds, on any row; it also opens by itself when you save
 # a change here) shows the version and whether this file has a mistake or has changed,
 # and has the tools: Restart (to apply changes to this file, such as a new one from the
-# project page) and the test screen. The old debug_gestures setting is no longer needed;
-# it's still accepted, and does nothing.
+# project page) and Screensaver (see below). The old debug_gestures setting is no longer
+# needed; it's still accepted, and does nothing.
 #
 # temperature_unit = "c" (default) or "f": the temperature meter in °C or °F. Also above the
 #               first [[extras]].
+#
+# locked_status = "auto" (default), "off", or a command: how fnstrip knows that the computer is
+#               locked. While it is, the bar shows a padlock, and only Esc, the sliders and (with Fn
+#               held) F1-F12 work: no buttons of yours, rows, media buttons or About page. "auto"
+#               asks Hyprland (0.57 can say; tried on Omarchy), or else logind, which only knows if
+#               your lock screen tells it. To find out, lock the screen: is there a padlock on the
+#               bar? If not, give a command that exits 0 while it's locked and 1 while it isn't,
+#               within half a second. It runs once a second, and before each tap that runs something.
+#               For example (none of these tried yet):
+#                 locked_status = "pidof -q swaylock"      (Sway and others, with swaylock)
+#                 locked_status = "pidof -q hyprlock"      (hyprlock, on an older Hyprland)
+#                 locked_status = "pidof -q i3lock"        (i3)
+#               "off" never locks the bar: then anyone at the computer can use your buttons.
+#               Also above the first [[extras]].
+#
+# locked_clock = "%H:%M" (default): the locked bar's clock, in the format of the `date` command.
+#               "%-I:%M %p" is 2:05 PM, "%a %-d %b  %H:%M" has the date too; "off" shows none.
+#               Also above the first [[extras]].
+#
+# The bar's screensaver. The easy way is on the bar: hold Esc for 3 seconds, then tap Screensaver,
+# to try them, choose one and its colours, and turn it on. The bar never writes to this file: it
+# keeps that choice in ~/.local/state/fnstrip/screensaver. Whichever changed last counts, the bar or
+# the screensaver and screensaver_colors settings here; `fnstrip --check` says which it is.
+# A button can open that page too:
+#               [[extras]]
+#               icon = "custom"
+#               label = "Screensaver"
+#               opens = "screensaver"
+#
+# screensaver = "off" (default), "plasma", "ribbons", "starfield", "fire" or "omarchy": what the
+#               bar shows while your desktop's screensaver runs. It starts and ends with it; a dark
+#               screen, the lock and a Touch ID prompt come first. A touch or Fn brings the bar back, and presses nothing.
+#               With touch_activity = "auto", it ends Omarchy's screensaver too.
+#               The first four can have a speed, from 0.1 to 8: "plasma:2" is twice as fast.
+#               "omarchy" shows the text of Omarchy's screensaver, yours if you changed it, under the
+#               same effects. It needs ttfx, which Omarchy has; without it, it's plasma.
+#               Also above the first [[extras]].
+#
+# screensaver_colors = "auto" (default: each its own), "rainbow", "ocean", "sunset", "theme" (the
+#               bar's theme, with your own [colors]), or colours of your own with spaces between
+#               them, such as "#1a1b26 #7aa2f7 #bb9af7". For all but "omarchy". Also above the
+#               first [[extras]].
+#
+# screensaver_effects = "auto" (default) or the only effects "omarchy" may show, with spaces between
+#               them, such as "rain:3 beams waves". `ttfx --help` lists them. A number, up to 8,
+#               makes one faster. "auto" is a choice of those that look good on the bar.
+#               Also above the first [[extras]].
+#               To see what one costs in CPU, and how smoothly it runs, or compare some:
+#                 fnstrip --measure "plasma:2 ocean" "rain:3 beams"
+#               To try any of this without a restart, write it to a file, and delete the file to end it:
+#                 echo "plasma:2 ocean" > $XDG_RUNTIME_DIR/fnstrip-saver
+#                 echo "rain:3 beams" > $XDG_RUNTIME_DIR/fnstrip-saver
+#                 rm $XDG_RUNTIME_DIR/fnstrip-saver
+#
+# screensaver_status = "auto" (default) or a command: how fnstrip knows that your desktop's
+#               screensaver is running. "auto" asks Hyprland whether something called a
+#               screensaver is showing, such as Omarchy's. On other desktops, give a command that exits 0
+#               while it runs and 1 while it doesn't, within half a second. It runs once a second,
+#               and four times a second meanwhile. For example (not tried yet):
+#                 screensaver_status = "xscreensaver-command -time | grep -q 'screen blanked'"
+#               Also above the first [[extras]].
+#
+# dark_with_screen = "on" (default) or "off": the bar goes dark while the screen is off. If it's
+#               ever dark while the screen is on, "off" keeps it lit (and please report it).
+#               COMPATIBILITY.md, on fnstrip's GitHub page, says what this, locked_status and
+#               touch_activity do on which desktop. Also above the first [[extras]].
+#
+# touch_activity = "auto" (default), "off", or a command: touching the bar counts as using the
+#               computer, so the screensaver, the lock and the screen turning off wait, and a dark
+#               screen comes back on. "auto" does that on Hyprland (tried on Omarchy), and nothing on
+#               other desktops: there, give a command that says so, which runs once a second during
+#               a touch and may take half a second. For example (none of these tried yet):
+#                 touch_activity = "xset s reset"          (X11)
+#                 touch_activity = "busctl --user call org.freedesktop.ScreenSaver /ScreenSaver org.freedesktop.ScreenSaver SimulateUserActivity"   (KDE)
+#               "off": as if nobody touched it. Also above the first [[extras]].
 #
 # theme = "default", "pastel", "mono" or "rainbow": the colours of the whole bar, meters
 #               and spectra included (mono is grey throughout, the camera too; pastel and

@@ -1,4 +1,4 @@
-//! The spectrum behind the mic button, the playing play/pause button and the test screen:
+//! The spectrum behind the mic button, and the playing play/pause button:
 //! an FFT of the latest audio samples into log-spaced bars that jump up and fall back, and
 //! the mic face that draws them. Shared with the project page (WebAssembly), which feeds it
 //! the browser's audio.

@@ -322,7 +322,7 @@ pub fn run_command(command: &str, search: Option<&OsStr>) -> Result<String, Stri
 }
 
 /// Kills every process in `group` (through the shell's `kill`: std only kills one process).
-fn kill_group(group: u32) {
+pub(crate) fn kill_group(group: u32) {
     let _ = Command::new("sh")
         .arg("-c")
         .arg(format!("kill -9 -{group}"))

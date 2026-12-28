@@ -180,7 +180,8 @@ impl Setter {
     #[must_use]
     pub fn start(light: Light) -> Self {
         let (levels, receiver) = mpsc::channel::<u8>();
-        let device = light.device();
+        // Tests don't change the lights of the computer they run on.
+        let device = if cfg!(test) { None } else { light.device() };
         thread::spawn(move || {
             while let Ok(mut level) = receiver.recv() {
                 while let Ok(newer) = receiver.try_recv() {
@@ -207,6 +208,13 @@ impl Setter {
             }
         });
         Self { levels }
+    }
+
+    /// One that only says what it's set to.
+    #[cfg(test)]
+    pub(crate) fn told() -> (Self, mpsc::Receiver<u8>) {
+        let (levels, receiver) = mpsc::channel();
+        (Self { levels }, receiver)
     }
 
     pub fn set(&self, percent: u8) {

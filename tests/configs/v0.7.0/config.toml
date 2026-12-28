@@ -1,0 +1,14 @@
+# Every setting that was new in fnstrip 0.7.0. Never edit: see ../README.md.
+locked_status = "is-locked"
+locked_clock = "%-I:%M %p"
+dark_with_screen = "off"
+touch_activity = "tell-desktop"
+screensaver = "plasma:2"
+screensaver_colors = "#010203 #fffefd"
+screensaver_effects = "rain:3 beams"
+screensaver_status = "saver-runs"
+
+[[extras]]
+icon = "custom"
+label = "Screensaver"
+opens = "screensaver"

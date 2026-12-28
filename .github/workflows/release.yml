@@ -60,8 +60,9 @@ jobs:
           file "$binary" | grep -q 'static' || { echo "::error::not a static binary"; exit 1; }
           "$binary" --version
           # A tag must be built from the source RELEASE-SOURCE records for it, so the
-          # published binary names itself plainly (a changed build says +modified).
-          if [ "$GITHUB_REF_TYPE" = tag ] && "$binary" --version | grep -q '+modified'; then
+          # published binary names itself plainly (a changed build says +modified, and a
+          # development one -dev+).
+          if [ "$GITHUB_REF_TYPE" = tag ] && "$binary" --version | grep -Eq '^fnstrip [^ ]*(-dev|\+)'; then
             echo "::error::the source doesn't match RELEASE-SOURCE: record this build's fingerprint (CONTRIBUTING.md, Releasing)"
             exit 1
           fi

@@ -2,9 +2,11 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::io::{ErrorKind, Read as _};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::unix::net::UnixStream;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -21,16 +23,22 @@ use t1_touchbar_hw::wire::{
 };
 
 use crate::about::{AboutButton, AboutPage, Tone};
+use crate::activity::Activity;
+use crate::bar_saver::{BarSaver, SaverWatch};
 use crate::brightness::{self, Light};
-use crate::config::Config;
+use crate::config::{Config, SaverArt};
 use crate::desktop_provider::{DesktopAction, DesktopCapabilities, DesktopProvider, DesktopState};
 use crate::extras::{Extras, LiveFaces};
 use crate::framebuffer::Xrgb8888Frame;
 use crate::gesture::{DisplayContact, GestureEngine, GestureSettings};
 use crate::intro::Intro;
+use crate::lock::{Facts, LockWatch, SleepWatch};
+use crate::locked_bar::{self, Opening, Padlock};
+use crate::measure::Frames;
 use crate::media::MediaWatch;
 use crate::overlay_state::{OverlayState, OverlayWatcher};
-use crate::screensaver::{Screensaver, Zone};
+use crate::saver_choice::{self, Choice};
+use crate::saver_page::{SaverButton, SaverPage};
 use crate::stock_slice::{
     FunctionKey, Layer, SliderKind, SliderSpot, StepDirection, StockAction, StockBar,
     StockCapabilities, StockLevels,
@@ -44,6 +52,27 @@ const MAX_PENDING_REQUESTS: usize = 64;
 const SEND_ATTEMPTS: usize = 64;
 const SEND_RETRY_DELAY: Duration = Duration::from_millis(2);
 const RECEIVE_RETRY_DELAY: Duration = Duration::from_millis(5);
+/// With nothing moving or touched, how long to wait for the hardware service before looking at
+/// everything else (the desktop, Touch ID, the meters). Touches and Fn end the wait at once.
+const IDLE_WAIT: Duration = Duration::from_millis(50);
+/// The panel's driver loses frames, sometimes for seconds on end (`appletbdrm: Failed to send
+/// message`): with memory in small pieces, it can't get one that USB can send a whole frame
+/// from. The service doesn't say so, but a lost frame comes back sooner than USB 2 could have
+/// carried it, at no more than this many bytes a second. It's then sent again every
+/// [`LOST_RETRY_SOON`], and after [`LOST_IN_A_ROW`], every [`LOST_RETRY`].
+const USB_BYTES_PER_SECOND: u64 = 53_248_000;
+const LOST_IN_A_ROW: u32 = 100;
+const LOST_RETRY_SOON: Duration = Duration::from_millis(8);
+const LOST_RETRY: Duration = Duration::from_millis(250);
+/// A loss that took longer to hear of goes unnoticed, and on a bar that then stays still, such
+/// as one just back from dark, the old picture would stay. So the last frame is sent again
+/// anyway, this long after the one before.
+const REPEATS: [Duration; 4] = [
+    Duration::from_millis(300),
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+    Duration::from_secs(10),
+];
 const INITIAL_RECONNECT_DELAY: Duration = Duration::from_millis(50);
 const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(2);
 const VOLUME_STEP_PERCENT: u8 = 6;
@@ -54,6 +83,13 @@ const KEYBOARD_ON_DEFAULT: u8 = 50;
 /// (the set lands late, and the reports lag a drag).
 const LIGHT_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const LIGHT_SETTLE: Duration = Duration::from_secs(1);
+/// The bar can hear this much late that the screen is off. The keyboard light set by its slider
+/// in that time came after the desktop turned it off, so it's turned off again.
+const DARK_NEWS: Duration = Duration::from_secs(3);
+/// How often a touch tells the desktop that the computer is in use (see `activity`).
+const ACTIVITY_INTERVAL: Duration = Duration::from_secs(1);
+/// A touch that hasn't moved in this long is something lying on the bar.
+const TOUCH_STILL: Duration = Duration::from_secs(30);
 const HOLD_REPEAT_DELAY: Duration = Duration::from_millis(350);
 const HOLD_REPEAT_INTERVAL: Duration = Duration::from_millis(90);
 const OVERLAY_FADE_DURATION: Duration = Duration::from_millis(150);
@@ -71,6 +107,9 @@ const FN_MENU_HOLD: Duration = Duration::from_millis(350);
 const ABOUT_PAUSE: Duration = Duration::from_millis(1_500);
 /// ...and for this long after an ignored finger lifts, since a lifting finger can bounce.
 const ABOUT_LIFT_PAUSE: Duration = Duration::from_millis(700);
+/// Between the About and the Screensaver page, and back from a screensaver, a tap is over or
+/// nearly so, and only a bounce is to be ignored.
+const PAGE_PAUSE: Duration = Duration::from_millis(150);
 /// Holding Esc this long opens the About page instead of sending Esc.
 const ESC_HOLD: Duration = Duration::from_secs(3);
 /// When the Esc plate starts filling towards [`ESC_HOLD`].
@@ -81,15 +120,17 @@ const LIVE_FACE_INTERVAL: Duration = Duration::from_millis(40);
 /// Stock frames are submitted at most this often (~40 fps); touches in between land in the
 /// next frame, so dragging a slider doesn't queue a frame per input report.
 const STOCK_FRAME_INTERVAL: Duration = Duration::from_millis(25);
-/// While the screensaver animates, poll the hardware socket more often so a released
+const SAVER_TRIAL_INTERVAL: Duration = Duration::from_millis(300);
+/// The bar's screensaver can run for hours: smooth enough, for about half the work.
+const SAVER_FRAME_INTERVAL: Duration = Duration::from_millis(33);
+/// While the startup animation plays, poll the hardware socket more often so a released
 /// buffer is reused quickly (the socket is non-blocking and std has no poll).
-const SCREENSAVER_POLL_DELAY: Duration = Duration::from_millis(1);
-const MAX_SCREENSAVER_BUFFERS: u32 = 3;
+const INTRO_POLL_DELAY: Duration = Duration::from_millis(1);
 /// How often to look for `fnstrip --restart`'s request.
 const RESTART_TRIGGER_POLL: Duration = Duration::from_millis(500);
 /// The startup animation draws full frames into up to two buffers, uncapped: about 95 fps
-/// on the test screen's full-frame scenes, against about 70 with one.
-const INTRO_BUFFERS: usize = 2;
+/// for full frames, against about 70 with one.
+const INTRO_BUFFERS: u32 = 2;
 
 /// Static, redaction-safe failure from one hardware-service connection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -128,10 +169,10 @@ struct Settings {
     fahrenheit: bool,
 }
 
-/// A touch on the About page: the button it started on, if any.
+/// A touch on the About or the Screensaver page: the button it started on, if any.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct AboutTouch {
-    started_on: Option<AboutButton>,
+struct PageTouch<Button> {
+    started_on: Option<Button>,
 }
 
 /// How a session ended without an error.
@@ -179,6 +220,11 @@ pub fn run_forever(provider_path: Option<&Path>) -> ! {
     );
     // Once per start, not on every reconnect (such as after sleep).
     let mut intro_pending = config.startup_animation;
+    let watchers = Watchers {
+        lock: LockWatch::start(&config.locked_status, &config.locked_clock).map(Arc::new),
+        activity: Activity::start(&config.touch_activity).map(Arc::new),
+        saver: SaverWatch::start(config.screensaver_status.clone()).map(Arc::new),
+    };
     let mut media = MediaWatch::start().map(Arc::new);
     let mut delay = INITIAL_RECONNECT_DELAY;
     loop {
@@ -194,6 +240,7 @@ pub fn run_forever(provider_path: Option<&Path>) -> ! {
                         &config,
                         &mut intro_pending,
                         media.as_ref(),
+                        &watchers,
                     )
                 },
             )
@@ -396,6 +443,13 @@ fn restart(crashes: Option<&str>) {
     );
 }
 
+/// The threads that know about the desktop, which outlive a connection to the hardware.
+struct Watchers {
+    lock: Option<Arc<LockWatch>>,
+    activity: Option<Arc<Activity>>,
+    saver: Option<Arc<SaverWatch>>,
+}
+
 fn run_once(
     provider: Option<&DesktopProvider>,
     rows: &[(String, Extras)],
@@ -403,6 +457,7 @@ fn run_once(
     config: &Config,
     intro_pending: &mut bool,
     media: Option<&Arc<MediaWatch>>,
+    watchers: &Watchers,
 ) -> Result<SessionEnd, BuiltinRendererError> {
     let NegotiatedConnection {
         mut connection,
@@ -424,16 +479,34 @@ fn run_once(
     session.input.fn_taps.menu = config.menu_index();
     session.media = media.cloned();
     session.max_buffers = ack.max_buffers;
+    session.lock.clone_from(&watchers.lock);
+    session.activity.clone_from(&watchers.activity);
+    session.dark_with_screen = config.dark_with_screen;
+    session.saver_watch.clone_from(&watchers.saver);
+    session.saver_saved = saver_choice::path();
+    session.saver_choice = session
+        .saver_saved
+        .as_ref()
+        .and_then(|path| Choice::made_on_the_bar(config, path))
+        .unwrap_or_else(|| Choice::of(config));
+    session.follow_saver_choice();
+    // Before anything shows: this may be a restart, or a reconnect after sleep, while locked.
+    session.check_lock();
     session.register(&connection)?;
-    if std::mem::take(intro_pending) {
+    if std::mem::take(intro_pending) && !session.locked {
         session.intro = Some(Intro::new(dimensions.width(), dimensions.height()));
     }
     let overlay_watcher = OverlayWatcher::start();
     let clock = Instant::now();
 
     let mut trigger_polled = Duration::ZERO;
+    let mut sleep = SleepWatch::new();
     loop {
         crate::record::poll();
+        // It may have locked on its way to sleep, after it was last asked.
+        if sleep.slept() {
+            session.check_lock();
+        }
         session.advance(clock.elapsed(), &connection, provider)?;
         if clock.elapsed().saturating_sub(trigger_polled) >= RESTART_TRIGGER_POLL {
             trigger_polled = clock.elapsed();
@@ -458,8 +531,14 @@ fn run_once(
         session.submit_if_ready(&connection)?;
         if let Some(envelope) = connection.try_receive_service(Some(dimensions))? {
             session.handle_with_provider(envelope, &connection, provider)?;
-        } else if session.screensaver.is_some() || session.intro.is_some() {
-            thread::sleep(SCREENSAVER_POLL_DELAY);
+        } else if session.intro.is_some() {
+            thread::sleep(INTRO_POLL_DELAY);
+        } else if session.is_idle() {
+            if let Some(envelope) = connection.wait_for_service(Some(dimensions), IDLE_WAIT)? {
+                // The wait may have been long: holds are timed from now.
+                session.now = clock.elapsed();
+                session.handle_with_provider(envelope, &connection, provider)?;
+            }
         } else {
             thread::sleep(RECEIVE_RETRY_DELAY);
         }
@@ -467,14 +546,18 @@ fn run_once(
 }
 
 struct HardwareConnection {
-    descriptor: OwnedFd,
+    /// A seqpacket socket: std has no type for those, but a stream's does what's needed here.
+    descriptor: UnixStream,
+    /// Set up to wait (see [`HardwareConnection::wait_for_service`]) for at most this long.
+    wait: Option<Duration>,
     receive_buffer: Vec<u8>,
 }
 
 impl HardwareConnection {
     fn new(descriptor: OwnedFd) -> Self {
         Self {
-            descriptor,
+            descriptor: UnixStream::from(descriptor),
+            wait: None,
             receive_buffer: vec![0; MAX_PACKET_LENGTH],
         }
     }
@@ -540,6 +623,43 @@ impl HardwareConnection {
             .map(Some)
             .map_err(|_| BuiltinRendererError::Protocol),
             Err(SeqPacketError::WouldBlock | SeqPacketError::Interrupted) => Ok(None),
+            Err(_) => Err(BuiltinRendererError::Transport),
+        }
+    }
+
+    /// The next message, sleeping until it comes or `timeout` passes. `SeqPacketClient` (as of
+    /// t1bridge 0.1.12) can't wait, so this reads the socket itself: one read is one packet.
+    /// Its own sends and receives never wait, whatever the socket's mode.
+    fn wait_for_service(
+        &mut self,
+        dimensions: Option<DisplayDimensions>,
+        timeout: Duration,
+    ) -> Result<Option<Envelope<ServiceMessage>>, BuiltinRendererError> {
+        if self.wait != Some(timeout) {
+            self.descriptor
+                .set_nonblocking(false)
+                .and_then(|()| self.descriptor.set_read_timeout(Some(timeout)))
+                .map_err(|_| BuiltinRendererError::Transport)?;
+            self.wait = Some(timeout);
+        }
+        match (&self.descriptor).read(&mut self.receive_buffer) {
+            // Closed: the service never sends an empty packet.
+            Ok(0) => Err(BuiltinRendererError::Transport),
+            Ok(length) => wire::decode_service(
+                &self.receive_buffer[..length],
+                AncillaryMetadata::default(),
+                dimensions,
+            )
+            .map(Some)
+            .map_err(|_| BuiltinRendererError::Protocol),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                ) =>
+            {
+                Ok(None)
+            }
             Err(_) => Err(BuiltinRendererError::Transport),
         }
     }
@@ -654,6 +774,26 @@ fn keyboard_toggle(current: u8, restore: Option<u8>) -> (u8, Option<u8>) {
     }
 }
 
+/// What runs only while the computer is unlocked: everything but Esc, the F-keys (which a
+/// keyboard has too) and the levels.
+const fn blocked_while_locked(action: StockAction) -> bool {
+    match action {
+        StockAction::Extra(_)
+        | StockAction::Back
+        | StockAction::MediaPrevious
+        | StockAction::MediaPlayPause
+        | StockAction::MediaNext => true,
+        StockAction::Escape
+        | StockAction::Function(_)
+        | StockAction::StepDisplayBrightness(_)
+        | StockAction::StepKeyboardBacklight(_)
+        | StockAction::ToggleMute
+        | StockAction::ToggleKeyboardBacklight
+        | StockAction::StepVolume(_)
+        | StockAction::SetLevel(..) => false,
+    }
+}
+
 fn dispatch_desktop(provider: Option<&DesktopProvider>, action: DesktopAction) {
     if let Some(provider) = provider {
         let _ = provider.dispatch(action);
@@ -676,8 +816,8 @@ struct InFlightFrame {
     acknowledged: bool,
 }
 
-/// An extra frame buffer, registered the first time the screensaver or the startup
-/// animation asks for more than one and only ever used by them, so the stock bar keeps
+/// An extra frame buffer, registered the first time the startup
+/// animation asks for more than one and only ever used by it, so the stock bar keeps
 /// upstream's single-buffer flow.
 struct SpareBuffer {
     id: u32,
@@ -740,13 +880,60 @@ struct RendererSession {
     keyboard_restore: Option<u8>,
     lights_polled: Option<Duration>,
     lights_set_at: Option<Duration>,
+    /// The keyboard light's level as its slider last set it, and when.
+    keyboard_set: Option<(Duration, u8)>,
+    /// The level the keyboard light gets back once the screen is on.
+    keyboard_dark: Option<u8>,
+    activity: Option<Arc<Activity>>,
+    /// The bar's screensaver, whether it's on, and what says when it's time.
+    saver: BarSaver,
+    saver_choice: Choice,
+    /// Where a choice made on the bar is kept (nowhere in tests).
+    saver_saved: Option<PathBuf>,
+    /// It plays because it was tapped on the Screensaver page.
+    saver_played: bool,
+    /// That page while it shows, the touch on it, and whether it goes back to the About page.
+    saver_page: Option<SaverPage>,
+    saver_touch: Option<PageTouch<SaverButton>>,
+    saver_from_about: bool,
+    saver_watch: Option<Arc<SaverWatch>>,
+    /// The effects being tried, and when that was last looked at.
+    saver_trial: (Option<String>, Duration),
+    /// Counts for `fnstrip --measure`, while that runs.
+    measured: Option<Frames>,
+    /// Since when it's been due.
+    saver_since: Option<Duration>,
+    /// A touch or Fn ended the bar's; the next one comes with the desktop's next.
+    saver_dismissed: bool,
+    /// The `dark_with_screen` setting.
+    dark_with_screen: bool,
+    /// Reads a light's level.
+    light: fn(Light) -> Option<u8>,
+    /// Asks the kernel whether the screen is off, for desktops that don't say.
+    screen: fn() -> Option<bool>,
+    screen_polled: Option<Duration>,
+    /// Whether the screen is off: the kernel's answer, and the desktop provider's.
+    kernel_off: Option<bool>,
+    provider_off: Option<bool>,
+    /// The touches on the bar now, whatever they do, and when they last changed.
+    touches: Vec<InputContact>,
+    touches_changed: Duration,
+    /// When the desktop was last told of a touch.
+    activity_told: Option<Duration>,
     volume_set_at: Option<Duration>,
     /// When the last stock frame was submitted (see [`STOCK_FRAME_INTERVAL`]).
     stock_submitted: Option<Duration>,
+    /// How many of [`REPEATS`] the frame that shows has had.
+    repeated: usize,
+    /// The next frame goes out even if it's the same.
+    repeating: bool,
+    /// When the stock frame in flight was sent, by the real clock.
+    sent: Option<Instant>,
+    /// How many frames were lost since one last got through.
+    lost: u32,
     /// From `HelloAck`: how many buffers the service lets us register.
     max_buffers: u32,
     spares: Vec<SpareBuffer>,
-    screensaver: Option<Screensaver>,
     /// The startup animation, while it plays.
     intro: Option<Intro>,
     /// The stock frame the animation last drew over, for the frames it draws into a spare
@@ -755,21 +942,39 @@ struct RendererSession {
     /// The clock reading of the animation's last frame (a repeat would be the same frame).
     intro_drawn: Option<Duration>,
     /// What the panel shows after our last stock frame, to send only what changed.
-    /// `None` after the screensaver drew, or before the first frame: send it whole.
+    /// `None` after the startup animation drew, or before the first frame: send it whole.
     shown: Option<Vec<u8>>,
     /// The About page, while it shows.
     about: Option<AboutPage>,
     /// The touch on the About page, while it lasts.
-    about_touch: Option<AboutTouch>,
+    about_touch: Option<PageTouch<AboutButton>>,
     /// The About page ignores touches until then: see [`ABOUT_PAUSE`].
     about_ready_at: Duration,
     /// The config this process started with, to tell whether the file has changed.
     running_config: Option<Config>,
     /// Restart fnstrip once this session winds down.
     restart_requested: bool,
+    /// Says whether the computer is locked (none in most tests, or if turned off).
+    lock: Option<Arc<LockWatch>>,
+    /// The computer is locked, so the locked bar shows and nothing else can be used.
+    locked: bool,
+    lock_facts: Facts,
+    /// When a tap on something blocked last shook the padlock.
+    shaken_at: Option<Duration>,
+    /// The padlock springs open, and the row comes back.
+    opening: Option<OpeningBar>,
+}
+
+/// The bar unlocking: from when the padlock is seen to open, once a Touch ID prompt over it has
+/// faded.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum OpeningBar {
+    Waiting,
+    Since(Duration),
 }
 
 impl RendererSession {
+    #[allow(clippy::too_many_lines, reason = "one line per field")]
     fn new(
         dimensions: DisplayDimensions,
         request_ids: RequestIds,
@@ -787,6 +992,7 @@ impl RendererSession {
         let stock = StockBar::new(dimensions.width(), dimensions.height(), capabilities)
             .map_err(|_| BuiltinRendererError::Negotiation)?;
         let input = InputInterpreter::new(dimensions, stock)?;
+        let saver_choice = Choice::of(&Config::default());
         Ok(Self {
             dimensions,
             stride,
@@ -828,12 +1034,44 @@ impl RendererSession {
             keyboard_light: None,
             keyboard_restore: None,
             lights_polled: None,
+            light: brightness::read,
             lights_set_at: None,
+            keyboard_set: None,
+            keyboard_dark: None,
+            activity: None,
+            saver: BarSaver::new(saver_choice.look.clone(), dimensions.width()),
+            saver_choice,
+            saver_saved: None,
+            saver_played: false,
+            saver_page: None,
+            saver_touch: None,
+            saver_from_about: false,
+            saver_watch: None,
+            saver_trial: (None, Duration::ZERO),
+            measured: None,
+            saver_since: None,
+            saver_dismissed: false,
+            dark_with_screen: true,
+            // Tests don't depend on the screen of the computer they run on.
+            screen: if cfg!(test) {
+                || None
+            } else {
+                crate::screen::off
+            },
+            screen_polled: None,
+            kernel_off: None,
+            provider_off: None,
+            touches: Vec::new(),
+            touches_changed: Duration::ZERO,
+            activity_told: None,
             volume_set_at: None,
             stock_submitted: None,
+            repeated: REPEATS.len(),
+            repeating: false,
+            sent: None,
+            lost: 0,
             max_buffers: 1,
             spares: Vec::new(),
-            screensaver: None,
             intro: None,
             intro_base: Vec::new(),
             intro_drawn: None,
@@ -843,6 +1081,11 @@ impl RendererSession {
             about_ready_at: Duration::ZERO,
             running_config: None,
             restart_requested: false,
+            lock: None,
+            locked: false,
+            lock_facts: Facts::default(),
+            shaken_at: None,
+            opening: None,
         })
     }
 
@@ -909,8 +1152,10 @@ impl RendererSession {
                 if crate::record::active() {
                     crate::record::event(&format!("release {}", release.frame_id));
                 }
-                if let Some(saver) = self.screensaver.as_mut() {
-                    saver.released(release.frame_id);
+                if release.buffer_id == BUFFER_ID
+                    && let Some(sent) = self.sent.take()
+                {
+                    self.frame_came_back(sent.elapsed());
                 }
                 self.submit_if_ready(connection)
             }
@@ -920,6 +1165,9 @@ impl RendererSession {
                 }
                 let outcome = self.observe_input(frame)?;
                 self.dirty |= outcome.redraw;
+                if outcome.blocked {
+                    self.shake();
+                }
                 for action in outcome.actions {
                     self.dispatch(action, connection, provider)?;
                 }
@@ -1019,7 +1267,7 @@ impl RendererSession {
                 Ok(())
             }
             PendingRequest::RegisterSpare { .. } => {
-                eprintln!("fnstrip screensaver: the service rejected a spare frame buffer");
+                eprintln!("fnstrip: the service rejected a spare frame buffer");
                 Ok(())
             }
             PendingRequest::Register | PendingRequest::Submit { .. } => {
@@ -1052,6 +1300,23 @@ impl RendererSession {
                 contacts.join(" ")
             ));
         }
+        self.note_touches(&frame.contacts);
+        // Either one brings the bar back, whatever the desktop's screensaver does, and presses
+        // nothing. Played by hand, it goes back to the page it was tapped on.
+        let mut back_to_page = false;
+        if self.saver_shows() {
+            let touched = frame.contacts.iter().any(|contact| contact.tip);
+            if touched || frame.fn_pressed != self.input.fn_pressed {
+                self.saver_dismissed = true;
+                self.dirty = true;
+                self.input.wait_for_touch_release |= touched;
+                back_to_page = std::mem::take(&mut self.saver_played);
+                if !touched {
+                    // Fn isn't a key to the desktop, and touches have been told.
+                    self.tell_activity();
+                }
+            }
+        }
         // A touch or an Fn press skips the startup animation; the touch doesn't press
         // whatever is under it.
         if self.intro.is_some()
@@ -1065,30 +1330,20 @@ impl RendererSession {
             });
             self.input.wait_for_touch_release |= frame.contacts.iter().any(|contact| contact.tip);
         }
-        // The screensaver takes every touch (none reach the bar) and a new Fn press.
-        let mut stop_screensaver = false;
-        if let Some(saver) = self.screensaver.as_mut() {
-            stop_screensaver = frame.fn_pressed && !self.input.fn_pressed;
-            if !self.input.wait_for_touch_release
-                && let Some(contact) = frame.contacts.iter().find(|contact| contact.tip)
-            {
-                self.input.wait_for_touch_release = true;
-                match saver.zone(contact.x) {
-                    Zone::NextScene => saver.next_scene(),
-                    Zone::NextBuffering => saver.next_buffering(),
-                    Zone::Exit => stop_screensaver = true,
-                }
-            }
+        // So with the padlock opening: the row under the finger isn't there yet.
+        if self.opening.is_some()
+            && (frame.fn_pressed != self.input.fn_pressed
+                || frame.contacts.iter().any(|contact| contact.tip))
+        {
+            self.opening = None;
+            self.dirty = true;
+            self.input.wait_for_touch_release |= frame.contacts.iter().any(|contact| contact.tip);
         }
-        // Left by hand: back to the About page it was started from (the same Fn press
-        // doesn't close that too).
-        let back_to_about = stop_screensaver;
-        if stop_screensaver {
-            self.stop_screensaver();
-            self.open_about();
+        if back_to_page {
+            self.open_saver_page(self.saver_from_about);
         }
-        if self.about.is_some() {
-            if frame.fn_pressed && !self.input.fn_pressed && !back_to_about {
+        if self.about.is_some() || self.saver_page.is_some() {
+            if frame.fn_pressed && !self.input.fn_pressed && !back_to_page {
                 self.close_about();
             } else {
                 let touch = frame
@@ -1110,8 +1365,68 @@ impl RendererSession {
         Ok(outcome)
     }
 
+    /// Tells the desktop of a new touch at once, on a dark bar too: it lights the screen.
+    fn note_touches(&mut self, contacts: &[InputContact]) {
+        let touches: Vec<InputContact> = contacts.iter().filter(|c| c.tip).copied().collect();
+        if touches == self.touches {
+            return;
+        }
+        let new = self.touches.is_empty();
+        self.touches = touches;
+        self.touches_changed = self.now;
+        if new {
+            self.tell_activity();
+        }
+    }
+
+    /// Goes on telling it while the touch lasts. Once the screen is off, only a new touch
+    /// counts: it may have been turned off on purpose.
+    fn advance_activity(&mut self) {
+        if !self.touches.is_empty()
+            && !self.display_off
+            && self.now.saturating_sub(self.touches_changed) < TOUCH_STILL
+            && self
+                .activity_told
+                .is_none_or(|told| self.now.saturating_sub(told) >= ACTIVITY_INTERVAL)
+        {
+            self.tell_activity();
+        }
+    }
+
+    fn tell_activity(&mut self) {
+        self.activity_told = Some(self.now);
+        if let Some(activity) = &self.activity {
+            activity.tell();
+        }
+    }
+
+    /// With the screen off, the keyboard light is off. The desktop does that, but a slider
+    /// still moving under a finger may have turned it on again.
+    fn darken_keyboard(&mut self) {
+        if let Some((at, level)) = self.keyboard_set.take()
+            && level > 0
+            && self.now.saturating_sub(at) <= DARK_NEWS
+            && let Some(light) = &self.keyboard_light
+        {
+            light.set(0);
+            self.keyboard_dark = Some(level);
+        }
+    }
+
+    /// The screen is on again: so is the keyboard light, at the level it was last given.
+    fn relight_keyboard(&mut self) {
+        if let Some(level) = self.keyboard_dark.take()
+            && let Some(light) = &self.keyboard_light
+        {
+            light.set(level);
+        }
+    }
+
     /// Shows the menu of rows once Fn has been held long enough.
     fn advance_menu(&mut self) {
+        if self.locked {
+            return;
+        }
         let touching = !self.input.is_idle();
         let pressed = self.input.fn_pressed;
         if self.input.fn_taps.hold(self.now, pressed, touching) {
@@ -1123,6 +1438,11 @@ impl RendererSession {
     /// Opens the About page once Esc has been held long enough, and keeps the Esc plate's
     /// fill moving meanwhile.
     fn take_about_requests(&mut self) {
+        if self.locked {
+            // Just an Esc key, however long it's held.
+            self.input.esc_held_since = None;
+            return;
+        }
         if self.input.take_esc_hold(self.now) {
             // The Esc touch ends here: no Esc when the finger lifts.
             self.input.cancel_touches();
@@ -1133,11 +1453,12 @@ impl RendererSession {
     }
 
     fn open_about(&mut self) {
-        if self.display_off || self.overlay_state.is_some() {
+        if self.locked || self.display_off || self.overlay_state.is_some() {
             return;
         }
-        self.stop_screensaver();
+        self.close_about();
         self.stop_intro("stopped (About)");
+        self.opening = None;
         self.about = Some(self.about_page());
         self.about_touch = None;
         self.about_ready_at = self.now.saturating_add(ABOUT_PAUSE);
@@ -1164,8 +1485,9 @@ impl RendererSession {
     }
 
     fn close_about(&mut self) {
-        if self.about.take().is_some() {
+        if self.about.take().is_some() | self.saver_page.take().is_some() {
             self.about_touch = None;
+            self.saver_touch = None;
             self.dirty = true;
         }
     }
@@ -1186,14 +1508,19 @@ impl RendererSession {
     /// Passes a touch at `x` (None: no touch) to the About page, unless it's too soon after
     /// the page opened, or the finger was already down then.
     fn about_touched(&mut self, touch: Option<f64>) {
-        if touch.is_some() && self.about_touch.is_none() && self.now < self.about_ready_at {
+        let new = self.about_touch.is_none() && self.saver_touch.is_none();
+        if touch.is_some() && new && self.now < self.about_ready_at {
             self.input.wait_for_touch_release = true;
         }
         if !self.input.wait_for_touch_release {
             self.about_input(touch);
         } else if touch.is_none() {
             self.input.wait_for_touch_release = false;
-            let settled = self.now.saturating_add(ABOUT_LIFT_PAUSE);
+            let settled = self.now.saturating_add(if self.saver_page.is_some() {
+                PAGE_PAUSE
+            } else {
+                ABOUT_LIFT_PAUSE
+            });
             self.about_ready_at = self.about_ready_at.max(settled);
         }
     }
@@ -1201,6 +1528,10 @@ impl RendererSession {
     /// A touch on the About page at `x` (None: no touch). A button acts when the finger
     /// lifts on the one it pressed.
     fn about_input(&mut self, touch: Option<f64>) {
+        if self.saver_page.is_some() {
+            self.saver_page_input(touch);
+            return;
+        }
         let stock = self.stock;
         let Some(page) = self.about.as_mut() else {
             return;
@@ -1209,10 +1540,10 @@ impl RendererSession {
         match (touch, self.about_touch) {
             (Some(x), None) => {
                 let under = page.button_at(stock, x);
-                self.about_touch = Some(AboutTouch { started_on: under });
+                self.about_touch = Some(PageTouch { started_on: under });
                 page.pressed = under;
             }
-            (Some(x), Some(AboutTouch { started_on })) => {
+            (Some(x), Some(PageTouch { started_on })) => {
                 page.pressed =
                     started_on.filter(|button| page.button_at(stock, x) == Some(*button));
             }
@@ -1236,6 +1567,10 @@ impl RendererSession {
     }
 
     fn about_action(&mut self, button: AboutButton) {
+        // It may have locked while the page showed.
+        if button != AboutButton::Done && self.check_lock() {
+            return;
+        }
         match button {
             AboutButton::Done => self.close_about(),
             // The page stays, for more of its tools.
@@ -1247,25 +1582,197 @@ impl RendererSession {
                 }
                 self.restart_requested = true;
             }
-            AboutButton::TestScreen => {
-                self.close_about();
-                self.start_screensaver();
-            }
+            AboutButton::Screensaver => self.open_saver_page(true),
         }
         self.dirty = true;
     }
 
-    fn start_screensaver(&mut self) {
-        if self.screensaver.is_some() || self.display_off || self.overlay_state.is_some() {
+    /// Shows the Screensaver page; `from_about`: where its Back goes.
+    fn open_saver_page(&mut self, from_about: bool) {
+        if self.locked || self.display_off || self.overlay_state.is_some() {
             return;
         }
-        self.input.cancel_touches();
-        self.screensaver = Some(Screensaver::new(
-            self.dimensions.width(),
-            self.dimensions.height(),
-            self.max_buffers.clamp(1, MAX_SCREENSAVER_BUFFERS),
-        ));
+        let command = self
+            .running_config
+            .as_ref()
+            .is_some_and(|config| config.screensaver_status.is_some());
+        self.close_about();
+        self.saver_from_about = from_about;
+        self.saver_page = Some(SaverPage {
+            on: self.saver_choice.on,
+            art: self.saver_choice.look.art,
+            colours: self.saver_choice.look.colours.name().to_owned(),
+            omarchy: crate::bar_saver::effects::available(),
+            by_itself: command || crate::lock::hyprland_runs(),
+            pressed: None,
+        });
+        self.about_ready_at = self.now.saturating_add(PAGE_PAUSE);
         self.dirty = true;
+    }
+
+    /// As [`Self::about_input`], on the Screensaver page.
+    fn saver_page_input(&mut self, touch: Option<f64>) {
+        let stock = self.stock;
+        let Some(page) = self.saver_page.as_mut() else {
+            return;
+        };
+        let before = page.pressed;
+        let mut released = None;
+        match (touch, self.saver_touch) {
+            (Some(x), None) => {
+                page.pressed = page.button_at(stock, x);
+                self.saver_touch = Some(PageTouch {
+                    started_on: page.pressed,
+                });
+            }
+            (Some(x), Some(PageTouch { started_on })) => {
+                page.pressed =
+                    started_on.filter(|button| page.button_at(stock, x) == Some(*button));
+            }
+            (None, Some(_)) => {
+                self.saver_touch = None;
+                released = page.pressed.take();
+            }
+            (None, None) => {}
+        }
+        self.dirty |= page.pressed != before;
+        if let Some(button) = released {
+            self.saver_action(button);
+        }
+    }
+
+    fn saver_action(&mut self, button: SaverButton) {
+        if self.check_lock() {
+            return;
+        }
+        let config = self.running_config.clone().unwrap_or_default();
+        match button {
+            SaverButton::Back => {
+                self.close_about();
+                if self.saver_from_about {
+                    self.open_about();
+                    self.about_ready_at = self.now.saturating_add(PAGE_PAUSE);
+                }
+                return;
+            }
+            SaverButton::Switch => self.saver_choice.on = !self.saver_choice.on,
+            SaverButton::Art(art) => self.saver_choice.pick(art, &config),
+            // Omarchy's effects have their own.
+            SaverButton::Colours if self.saver_choice.look.art == SaverArt::Omarchy => return,
+            SaverButton::Colours => self.saver_choice.next_colours(&config),
+        }
+        if let Some(path) = &self.saver_saved
+            && let Err(error) = self.saver_choice.save(&config, path)
+        {
+            eprintln!(
+                "fnstrip: the screensaver chosen on the bar only lasts until a restart: {}: {error}",
+                path.display()
+            );
+        }
+        self.follow_saver_choice();
+        if let Some(page) = self.saver_page.as_mut() {
+            page.on = self.saver_choice.on;
+            page.art = self.saver_choice.look.art;
+            self.saver_choice
+                .look
+                .colours
+                .name()
+                .clone_into(&mut page.colours);
+        }
+        // Only a tap on one plays it, so that going through the colours is quick.
+        if matches!(button, SaverButton::Art(_)) {
+            self.set_saver(false);
+            self.saver_played = true;
+            self.set_saver(true);
+        }
+        self.dirty = true;
+    }
+
+    fn follow_saver_choice(&mut self) {
+        self.saver = BarSaver::new(self.saver_choice.look.clone(), self.dimensions.width());
+        if let Some(watch) = &self.saver_watch {
+            watch.want(self.saver_choice.on);
+        }
+    }
+
+    /// Asks whether the computer is locked, and waits for the answer, which the bar follows
+    /// too. True if a tap may not run anything.
+    fn check_lock(&mut self) -> bool {
+        let refuses = self.lock.as_ref().is_some_and(|lock| lock.refuses());
+        self.sync_lock();
+        refuses || self.locked
+    }
+
+    /// Follows the watcher's latest answer.
+    fn sync_lock(&mut self) {
+        let Some(lock) = &self.lock else {
+            return;
+        };
+        let locked = lock.locked();
+        if locked {
+            let facts = lock.facts();
+            if facts != self.lock_facts {
+                self.lock_facts = facts;
+                self.dirty = true;
+            }
+        }
+        self.set_locked(locked);
+    }
+
+    /// Locks the bar: whatever was open on it closes. Unlocked, it's back on the row it showed.
+    fn set_locked(&mut self, locked: bool) {
+        if self.locked == locked {
+            return;
+        }
+        self.locked = locked;
+        self.shaken_at = None;
+        self.opening = None;
+        if locked {
+            self.saver_played = false;
+            self.close_about();
+            self.stop_intro("stopped (locked)");
+        } else if !self.display_off {
+            self.opening = Some(OpeningBar::Waiting);
+        }
+        self.input.set_locked(locked);
+        self.dirty = true;
+        if crate::record::active() {
+            crate::record::event(if locked { "locked" } else { "unlocked" });
+        }
+    }
+
+    /// A tap on something blocked.
+    fn shake(&mut self) {
+        self.shaken_at = Some(self.now);
+        self.dirty = true;
+    }
+
+    /// Moves the padlock on, shaking or opening.
+    fn advance_lock(&mut self) {
+        if let Some(at) = self.shaken_at {
+            if Padlock::shaken(self.now.saturating_sub(at)).is_none() {
+                self.shaken_at = None;
+            }
+            self.dirty = true;
+        }
+        match self.opening {
+            None => {}
+            Some(_) if self.display_off => self.opening = None,
+            Some(OpeningBar::Waiting) => {
+                if self.overlay_visual_state.is_none() {
+                    self.opening = Some(OpeningBar::Since(self.now));
+                    self.dirty = true;
+                }
+            }
+            Some(OpeningBar::Since(at)) => {
+                if self.overlay_visual_state.is_some()
+                    || Opening::at(self.now.saturating_sub(at)).is_none()
+                {
+                    self.opening = None;
+                }
+                self.dirty = true;
+            }
+        }
     }
 
     /// Ends the startup animation and logs how it went (`why`: played, skipped, …).
@@ -1284,15 +1791,8 @@ impl RendererSession {
         }
     }
 
-    fn stop_screensaver(&mut self) {
-        if let Some(mut saver) = self.screensaver.take() {
-            saver.finish();
-            self.dirty = true;
-        }
-    }
-
-    /// Registers the spare buffers (once per connection) for screensaver and startup
-    /// animation pipelining.
+    /// Registers the spare buffers (once per connection) for the startup animation's
+    /// pipelining.
     fn register_spares(
         &mut self,
         connection: &HardwareConnection,
@@ -1300,7 +1800,7 @@ impl RendererSession {
         if !self.spares.is_empty() {
             return Ok(());
         }
-        for buffer_id in 2..=self.max_buffers.min(MAX_SCREENSAVER_BUFFERS) {
+        for buffer_id in 2..=self.max_buffers.min(INTRO_BUFFERS) {
             let frame =
                 RendererFrame::new(self.byte_length).map_err(|_| BuiltinRendererError::Frame)?;
             let request_id = self.allocate_request(PendingRequest::RegisterSpare { buffer_id })?;
@@ -1328,21 +1828,17 @@ impl RendererSession {
         Ok(())
     }
 
-    /// A buffer we may draw into now: the primary one, or while the screensaver runs
-    /// with more than one buffer, or the startup animation plays, a registered spare.
+    /// A buffer we may draw into now: the primary one, or while the startup animation plays,
+    /// a registered spare.
     fn free_slot(&self) -> Option<BufferSlot> {
         if self.in_flight.is_none() {
             return Some(BufferSlot::Primary);
         }
-        let buffers = match (&self.screensaver, &self.intro) {
-            (Some(saver), _) => saver.buffers(),
-            (None, Some(_)) if !self.intro_base.is_empty() => INTRO_BUFFERS,
-            _ => return None,
-        };
-        let spares = buffers.saturating_sub(1);
+        if self.intro.is_none() || self.intro_base.is_empty() {
+            return None;
+        }
         self.spares
             .iter()
-            .take(spares)
             .position(|spare| spare.registered && spare.in_flight.is_none())
             .map(BufferSlot::Spare)
     }
@@ -1401,6 +1897,13 @@ impl RendererSession {
     ) -> Result<(), BuiltinRendererError> {
         if crate::record::active() {
             crate::record::event(&format!("action {action:?}"));
+        }
+        // Whatever the bar shows: this is what keeps a locked computer locked.
+        if blocked_while_locked(action) && self.check_lock() {
+            if crate::record::active() {
+                crate::record::event("refused: locked");
+            }
+            return Ok(());
         }
         if let Some(key) = action_key(action) {
             return self.send_keys(&[key], connection);
@@ -1517,6 +2020,9 @@ impl RendererSession {
             .get_or_insert_with(|| brightness::Setter::start(light))
             .set(value);
         self.lights_set_at = Some(self.now);
+        if kind == SliderKind::Keyboard {
+            self.keyboard_set = Some((self.now, value));
+        }
         self.dirty = true;
     }
 
@@ -1545,39 +2051,40 @@ impl RendererSession {
         if !self.registered || !self.dirty {
             return Ok(());
         }
-        if self
-            .screensaver
-            .as_ref()
-            .is_some_and(|saver| saver.buffers() > 1)
-            || (self.intro.is_some() && self.max_buffers > 1)
-        {
+        if self.intro.is_some() && self.max_buffers > 1 {
             self.register_spares(connection)?;
         }
         if self.intro.is_some() && self.intro_drawn == Some(self.now) {
             return Ok(());
         }
-        if self.screensaver.is_none()
-            && self.intro.is_none()
+        if self.intro.is_none()
             && self
                 .stock_submitted
-                .is_some_and(|at| self.now.saturating_sub(at) < STOCK_FRAME_INTERVAL)
+                .is_some_and(|at| self.now.saturating_sub(at) < self.frame_interval())
         {
             return Ok(());
         }
         let Some(slot) = self.free_slot() else {
             return Ok(());
         };
-        let mut damage = Vec::new();
         let buffer_id = match slot {
             BufferSlot::Primary => {
-                if let Some(saver) = self.screensaver.as_mut() {
-                    damage = saver.render(self.frame.as_mut_slice());
-                    self.shown = None;
-                } else if self.intro.is_some() {
+                if self.intro.is_some() {
                     self.render_intro(slot)?;
                 } else {
+                    let drawing = Instant::now();
                     self.render()?;
-                    if !self.stock_changed() {
+                    if let Some(frames) = &mut self.measured {
+                        frames.drew(drawing.elapsed());
+                    }
+                    let repeating = std::mem::take(&mut self.repeating);
+                    if self.stock_changed() {
+                        self.repeated = 0;
+                    } else if repeating {
+                        if self.lost == 0 {
+                            self.repeated += 1;
+                        }
+                    } else {
                         self.dirty = false;
                         return Ok(());
                     }
@@ -1585,27 +2092,14 @@ impl RendererSession {
                 BUFFER_ID
             }
             BufferSlot::Spare(index) => {
-                if let Some(saver) = self.screensaver.as_mut() {
-                    damage = saver.render(self.spares[index].frame.as_mut_slice());
-                } else {
-                    self.render_intro(slot)?;
-                }
+                self.render_intro(slot)?;
                 self.shown = None;
                 self.spares[index].id
             }
         };
         let frame_id = self.take_frame_id();
         if crate::record::active() && slot == BufferSlot::Primary {
-            let rectangles: Vec<String> = damage
-                .iter()
-                .map(|r| format!("{}+{}", r.x, r.width))
-                .collect();
-            let damage = if rectangles.is_empty() {
-                "full".to_owned()
-            } else {
-                rectangles.join(",")
-            };
-            crate::record::frame(frame_id, &damage, self.frame.as_mut_slice());
+            crate::record::frame(frame_id, "full", self.frame.as_mut_slice());
         }
         let request_id = self.allocate_request(PendingRequest::Submit { frame_id })?;
         let message = Envelope {
@@ -1613,12 +2107,17 @@ impl RendererSession {
             message: ClientMessage::SubmitFrame(SubmitFrame {
                 buffer_id,
                 frame_id,
-                damage,
+                // The whole frame.
+                damage: Vec::new(),
             }),
         };
+        let sent = Instant::now();
         if let Err(error) = connection.send_request(&message, Some(self.dimensions), None) {
             self.pending.remove(&request_id);
             return Err(error);
+        }
+        if slot == BufferSlot::Primary {
+            self.sent = Some(sent);
         }
         let in_flight = Some(InFlightFrame {
             frame_id,
@@ -1628,11 +2127,7 @@ impl RendererSession {
             BufferSlot::Primary => self.in_flight = in_flight,
             BufferSlot::Spare(index) => self.spares[index].in_flight = in_flight,
         }
-        if let Some(saver) = self.screensaver.as_mut() {
-            saver.submitted(frame_id);
-        } else {
-            self.stock_submitted = Some(self.now);
-        }
+        self.stock_submitted = Some(self.now);
         self.dirty = false;
         Ok(())
     }
@@ -1737,10 +2232,66 @@ impl RendererSession {
         Ok(())
     }
 
+    /// The locked bar, whole.
+    fn render_locked(&mut self, padlock: Padlock) -> Result<(), BuiltinRendererError> {
+        let levels = StockLevels {
+            extras_live: 0,
+            ..self.levels
+        };
+        self.render_rows(Layer::Locked, levels, self.input.pressed())?;
+        let mut frame = xrgb_frame(self.dimensions, self.stride, self.frame.as_mut_slice())?;
+        locked_bar::draw(&mut frame, self.stock, &self.lock_facts, padlock)
+            .map_err(|_| BuiltinRendererError::Frame)
+    }
+
+    /// The bar as it is, or while it unlocks, a moment of that.
     fn render(&mut self) -> Result<(), BuiltinRendererError> {
+        let opening = match self.opening {
+            Some(OpeningBar::Since(at)) if !self.display_off => {
+                Opening::at(self.now.saturating_sub(at))
+            }
+            _ => None,
+        };
+        match opening {
+            None => self.render_bar(),
+            Some(Opening::Spring(padlock)) => self.render_locked(padlock),
+            Some(Opening::Slide(padlock, along)) => {
+                self.render_locked(padlock)?;
+                let locked = self.frame.as_mut_slice().to_vec();
+                self.render_bar()?;
+                locked_bar::slide(
+                    self.frame.as_mut_slice(),
+                    &locked,
+                    self.stride as usize,
+                    self.stock.escape_right() as usize,
+                    along,
+                );
+                Ok(())
+            }
+        }
+    }
+
+    fn render_bar(&mut self) -> Result<(), BuiltinRendererError> {
         if self.display_off {
             self.frame.as_mut_slice().fill(0);
             return Ok(());
+        }
+        if self.saver_shows()
+            && let Some(since) = self.saver_since
+        {
+            let since = self.now.saturating_sub(since);
+            let (stride, theme) = (self.stride as usize, self.stock.theme());
+            let pixels = self.frame.as_mut_slice();
+            self.saver.draw(pixels, stride, since, theme);
+            return Ok(());
+        }
+        if let Some(page) = &self.saver_page
+            && self.overlay_visual_state.is_none()
+        {
+            let mut frame = xrgb_frame(self.dimensions, self.stride, self.frame.as_mut_slice())?;
+            return page
+                .draw(&mut frame, self.stock, self.stock.theme())
+                .map_err(|_| BuiltinRendererError::Frame);
         }
         if let Some(page) = &self.about
             && self.overlay_visual_state.is_none()
@@ -1750,8 +2301,13 @@ impl RendererSession {
                 .draw(&mut frame, self.stock, self.stock.theme())
                 .map_err(|_| BuiltinRendererError::Frame);
         }
-        let layer = if self.overlay_visual_state.is_none() {
+        let waiting = self.opening == Some(OpeningBar::Waiting);
+        let layer = if waiting {
+            Layer::Locked
+        } else if self.overlay_visual_state.is_none() {
             self.input.layer()
+        } else if self.locked {
+            Layer::Locked
         } else {
             Layer::Controls
         };
@@ -1763,8 +2319,14 @@ impl RendererSession {
                 ..self.levels
             }
         };
-        let pressed = self.input.pressed();
-        self.render_rows(layer, levels, pressed)?;
+        if layer == Layer::Locked {
+            let shaken = self
+                .shaken_at
+                .and_then(|at| Padlock::shaken(self.now.saturating_sub(at)));
+            self.render_locked(shaken.unwrap_or_default())?;
+        } else {
+            self.render_rows(layer, levels, self.input.pressed())?;
+        }
         let mut frame = xrgb_frame(self.dimensions, self.stride, self.frame.as_mut_slice())?;
         if self.overlay_visual_state.is_none()
             && let Some(progress) = self.input.esc_hold_progress(self.now)
@@ -1774,7 +2336,12 @@ impl RendererSession {
                 .map_err(|_| BuiltinRendererError::Frame)?;
         }
         if self.overlay_opacity > 0 {
-            let left = self.stock.escape_right();
+            // Locked, the prompt only takes the end by the sensor, where the volume was.
+            let left = if layer == Layer::Locked {
+                self.stock.lock_right()
+            } else {
+                self.stock.escape_right()
+            };
             if left < self.dimensions.width() {
                 frame
                     .blend_rectangle(
@@ -1831,8 +2398,8 @@ impl RendererSession {
             return;
         }
         self.lights_polled = Some(now);
-        let display = brightness::read(Light::Display);
-        let keyboard = brightness::read(Light::Keyboard);
+        let display = (self.light)(Light::Display);
+        let keyboard = (self.light)(Light::Keyboard);
         if (display, keyboard)
             != (
                 self.levels.display_brightness,
@@ -1919,6 +2486,8 @@ impl RendererSession {
         if let Some(target) = self.rows.iter().position(|row| row.name == name) {
             self.input.fn_taps.row = Some(target);
             self.sync_row();
+        } else if name == crate::config::SAVER_ROW {
+            self.open_saver_page(false);
         }
     }
 
@@ -1956,6 +2525,7 @@ impl RendererSession {
             self.set_extras_status(row.extras.status());
         }
         let visible = !self.display_off
+            && !self.saver_shows()
             && self.overlay_state.is_none()
             && self.input.layer() == Layer::Extras;
         if visible != self.extras_visible {
@@ -2058,17 +2628,54 @@ impl RendererSession {
         provider: Option<&DesktopProvider>,
     ) -> Result<(), BuiltinRendererError> {
         self.now = now;
+        self.sync_lock();
+        self.poll_screen();
+        if let Some(watch) = &self.saver_watch {
+            let runs = watch.runs();
+            if self.now.saturating_sub(self.saver_trial.1) >= SAVER_TRIAL_INTERVAL {
+                self.saver_trial.1 = self.now;
+                let request = crate::measure::request();
+                let showing = self.saver_shows();
+                Frames::follow(&mut self.measured, request.as_ref(), showing);
+                let trial = request
+                    .and_then(|request| request.words)
+                    .or_else(crate::bar_saver::trial);
+                if trial != self.saver_trial.0 {
+                    match &trial {
+                        Some(words) => {
+                            self.saver = BarSaver::tried(words, self.dimensions.width());
+                        }
+                        None => self.follow_saver_choice(),
+                    }
+                    self.saver_trial.0 = trial;
+                    self.set_saver(false);
+                }
+            }
+            self.set_saver(runs || self.saver_trial.0.is_some() || self.saver_played);
+        }
+        if self.saver_shows() {
+            self.dirty = true;
+        } else {
+            self.saver.rest();
+        }
         // Esc held long enough opens the About page, with no new input.
         self.take_about_requests();
         self.advance_menu();
+        self.advance_activity();
         // Once the bar shows: a changed config file waits until then.
-        if !self.display_off && self.overlay_state.is_none() && crate::config_watch::take_change() {
+        if !self.display_off
+            && !self.locked
+            && !self.saver_shows()
+            && self.overlay_state.is_none()
+            && crate::config_watch::take_change()
+        {
             self.config_changed();
         }
         self.advance_overlay_fade(now);
         self.advance_enrollment_progress(now);
+        self.advance_lock();
         if self.display_off || self.overlay_state.is_some() {
-            self.stop_screensaver();
+            self.saver_played = false;
             self.close_about();
             self.stop_intro(if self.display_off {
                 "stopped (display off)"
@@ -2095,21 +2702,85 @@ impl RendererSession {
             self.live_faces_drawn = now;
             self.dirty = true;
         }
-        if let Some(saver) = self.screensaver.as_mut() {
-            saver.tick();
-            self.dirty = true;
-        }
         if !self.display_off
             && !self.input.wait_for_touch_release
             && let Some(action) = self.input.take_repeat(now)
         {
             self.dispatch(action, connection, provider)?;
         }
+        self.advance_repeats();
         self.submit_if_ready(connection)
+    }
+
+    /// The least time between two stock frames.
+    const fn frame_interval(&self) -> Duration {
+        if self.lost > 0 && self.lost < LOST_IN_A_ROW {
+            LOST_RETRY_SOON
+        } else if self.saver_shows() {
+            SAVER_FRAME_INTERVAL
+        } else {
+            STOCK_FRAME_INTERVAL
+        }
+    }
+
+    /// A whole stock frame came back from the service, this long after it was sent.
+    fn frame_came_back(&mut self, after: Duration) {
+        let bytes = u64::from(self.dimensions.width()) * u64::from(self.dimensions.height()) * 3;
+        let least = Duration::from_micros(bytes * 1_000_000 / USB_BYTES_PER_SECOND);
+        if let Some(frames) = &mut self.measured {
+            frames.sent(after < least);
+        }
+        self.lost = if after < least {
+            self.lost.saturating_add(1)
+        } else {
+            0
+        };
+    }
+
+    /// Sends the frame that shows again when that's due (see [`REPEATS`]).
+    fn advance_repeats(&mut self) {
+        let wait = match self.lost {
+            0 => REPEATS.get(self.repeated).copied(),
+            1..LOST_IN_A_ROW => Some(LOST_RETRY_SOON),
+            _ => Some(LOST_RETRY),
+        };
+        if let Some(wait) = wait
+            && self
+                .stock_submitted
+                .is_some_and(|at| self.now.saturating_sub(at) >= wait)
+        {
+            self.repeating = true;
+            self.dirty = true;
+        }
+    }
+
+    /// Nothing is moving, touched or waiting to be drawn, so nothing is due within
+    /// [`IDLE_WAIT`] that can't be that much later.
+    fn is_idle(&self) -> bool {
+        let faces = self.rows.get(self.row).map(|row| &row.faces);
+        let live = self.levels.extras_live != 0 || self.levels.media_live;
+        !self.dirty
+            && (self.lost == 0 || self.lost >= LOST_IN_A_ROW)
+            && self.intro.is_none()
+            && !self.saver_shows()
+            && self.shaken_at.is_none()
+            && self.opening.is_none()
+            && self.input.is_idle()
+            && self.input.repeat.is_none()
+            && self.input.esc_held_since.is_none()
+            // Held, it may show the menu.
+            && !self.input.fn_pressed
+            && self.overlay_opacity == self.overlay_target_opacity
+            && self.enrollment_progress_visual == self.enrollment_progress_target
+            && !(live && (self.speakers.animating() || faces.is_some_and(LiveFaces::animating)))
     }
 
     fn advance_overlay_fade(&mut self, now: Duration) {
         if self.overlay_opacity == self.overlay_target_opacity {
+            // Gone before it began to show: there's nothing to fade.
+            if self.overlay_opacity == 0 && self.overlay_visual_state.take().is_some() {
+                self.dirty = true;
+            }
             return;
         }
         let elapsed = now.saturating_sub(self.overlay_last_update);
@@ -2155,6 +2826,67 @@ impl RendererSession {
         self.dirty = true;
     }
 
+    /// The desktop's screensaver started or ended.
+    fn set_saver(&mut self, runs: bool) {
+        if runs == self.saver_since.is_some() {
+            return;
+        }
+        self.saver_since = runs.then_some(self.now);
+        self.saver_dismissed = false;
+        self.dirty = true;
+        if self.saver_shows() {
+            self.close_about();
+            self.input.cancel_touches();
+        }
+        if crate::record::active() {
+            crate::record::event(if runs { "saver on" } else { "saver off" });
+        }
+    }
+
+    /// Whether the bar shows its screensaver. A dark screen, the lock and a Touch ID prompt come
+    /// first, and so does the startup animation.
+    const fn saver_shows(&self) -> bool {
+        self.saver_since.is_some()
+            && !self.saver_dismissed
+            && !self.display_off
+            && !self.locked
+            && self.opening.is_none()
+            && self.overlay_visual_state.is_none()
+            && self.intro.is_none()
+    }
+
+    fn poll_screen(&mut self) {
+        if self
+            .screen_polled
+            .is_none_or(|polled| self.now.saturating_sub(polled) >= LIGHT_POLL_INTERVAL)
+        {
+            self.screen_polled = Some(self.now);
+            self.kernel_off = (self.screen)();
+            self.follow_screen();
+        }
+    }
+
+    /// Goes dark and lights up with the screen, going by the desktop provider, or if it doesn't
+    /// say, by the kernel. That's immediate, even under an active touch: a dark panel must not
+    /// keep showing controls.
+    fn follow_screen(&mut self) {
+        let off = self.provider_off.or(self.kernel_off);
+        let dark = self.dark_with_screen && off == Some(true);
+        if self.display_off != dark {
+            self.display_off = dark;
+            if dark {
+                self.input.cancel_touches();
+            }
+            self.dirty = true;
+        }
+        match off {
+            Some(true) => self.darken_keyboard(),
+            Some(false) => self.relight_keyboard(),
+            // Nobody says, as Hyprland for a moment around a change.
+            None => {}
+        }
+    }
+
     fn set_desktop_state(&mut self, state: DesktopState) -> Result<(), BuiltinRendererError> {
         if crate::record::active() {
             crate::record::event(&format!(
@@ -2162,15 +2894,11 @@ impl RendererSession {
                 state.volume, state.muted
             ));
         }
-        // Display power follows the desktop immediately, even under an active
-        // touch: a dark panel must not keep showing controls.
-        if self.display_off != state.display_off {
-            self.display_off = state.display_off;
-            if self.display_off {
-                self.input.cancel_touches();
-            }
-            self.dirty = true;
-        }
+        self.provider_off = state
+            .capabilities
+            .contains(DesktopCapabilities::DISPLAY_POWER)
+            .then_some(state.display_off);
+        self.follow_screen();
         if self.desktop_state == state && self.pending_desktop_state.is_none() {
             let volume = self.reported_volume(state.volume);
             if self.levels.volume != volume || self.levels.muted != state.muted {
@@ -2284,6 +3012,8 @@ struct InputOutcome {
     redraw: bool,
     actions: Vec<StockAction>,
     cancel_touch_id: bool,
+    /// A new touch on something that's blocked while locked.
+    blocked: bool,
 }
 
 struct InputInterpreter {
@@ -2299,6 +3029,8 @@ struct InputInterpreter {
     slider: Option<SliderTouch>,
     /// When Esc was pressed (session time), while it's held.
     esc_held_since: Option<Duration>,
+    /// Only the locked bar shows (and the F-keys while Fn is held).
+    locked: bool,
 }
 
 /// A touch on a level slider (controls row): it sets the level under the finger until
@@ -2337,6 +3069,7 @@ impl InputInterpreter {
             suppress_tap: None,
             slider: None,
             esc_held_since: None,
+            locked: false,
         })
     }
 
@@ -2358,8 +3091,11 @@ impl InputInterpreter {
             (None, Some(contact)) => {
                 if self.pressed.is_some()
                     || !self.gestures.is_idle()
-                    || overlay_state.is_some()
-                    || self.layer() != Layer::Controls
+                    || self.prompt_covers(*contact, overlay_state)
+                    || !matches!(
+                        self.layer_under(overlay_state),
+                        Layer::Controls | Layer::Locked
+                    )
                 {
                     return None;
                 }
@@ -2403,6 +3139,7 @@ impl InputInterpreter {
             redraw: !actions.is_empty(),
             actions,
             cancel_touch_id: false,
+            blocked: false,
         })
     }
 
@@ -2412,11 +3149,34 @@ impl InputInterpreter {
     }
 
     const fn layer(&self) -> Layer {
-        if self.fn_taps.row.is_some() {
+        if self.locked {
+            if self.fn_pressed {
+                Layer::Function
+            } else {
+                Layer::Locked
+            }
+        } else if self.fn_taps.row.is_some() {
             Layer::Extras
         } else {
             Layer::from_fn(self.fn_pressed, false, self.stock.function_row_first())
         }
+    }
+
+    /// The row a touch lands on. With a prompt on a locked bar, Fn doesn't bring the F-keys.
+    const fn layer_under(&self, overlay_state: Option<OverlayState>) -> Layer {
+        if self.locked && overlay_state.is_some() {
+            Layer::Locked
+        } else {
+            self.layer()
+        }
+    }
+
+    /// Whether a Touch ID prompt has this spot: all but Esc, or on a locked bar, only what's
+    /// right of the padlock.
+    fn prompt_covers(&self, contact: DisplayContact, overlay_state: Option<OverlayState>) -> bool {
+        self.touch_id
+            .covers_contact(contact, overlay_state, self.fn_pressed)
+            && (!self.locked || contact.x() >= f64::from(self.stock.lock_right()))
     }
 
     /// How far a held Esc is towards the About page, as of session time `now`, in
@@ -2482,12 +3242,15 @@ impl InputInterpreter {
         now: Duration,
     ) -> Result<InputOutcome, BuiltinRendererError> {
         let mut redraw = self.fn_pressed != frame.fn_pressed;
-        self.fn_taps.observe(
-            Duration::from_nanos(frame.monotonic_ns),
-            self.fn_pressed,
-            frame.fn_pressed,
-            frame.contacts.iter().any(|contact| contact.tip),
-        );
+        // Locked, Fn doesn't choose rows: the one that showed is kept.
+        if !self.locked {
+            self.fn_taps.observe(
+                Duration::from_nanos(frame.monotonic_ns),
+                self.fn_pressed,
+                frame.fn_pressed,
+                frame.contacts.iter().any(|contact| contact.tip),
+            );
+        }
         if frame.fn_pressed && !self.fn_pressed {
             self.fn_taps.held_from = now;
         }
@@ -2498,7 +3261,13 @@ impl InputInterpreter {
             .filter(|contact| contact.tip)
             .map(display_contact)
             .collect::<Result<Vec<_>, _>>()?;
-        if overlay_state.is_some() || self.layer() != Layer::Controls {
+        let layer = self.layer_under(overlay_state);
+        let under_prompt = overlay_state.is_some()
+            && (layer != Layer::Locked
+                || self
+                    .slider
+                    .is_some_and(|touch| touch.kind == SliderKind::Volume));
+        if under_prompt || !matches!(layer, Layer::Controls | Layer::Locked) {
             self.slider = None;
         }
         if let Some(mut outcome) = self.slider_input(&contacts, overlay_state) {
@@ -2511,12 +3280,8 @@ impl InputInterpreter {
         }
         let pressed = contacts
             .first()
-            .filter(|contact| {
-                !self
-                    .touch_id
-                    .covers_contact(**contact, overlay_state, self.fn_pressed)
-            })
-            .and_then(|contact| self.stock.action_at(*contact, self.layer()));
+            .filter(|contact| !self.prompt_covers(**contact, overlay_state))
+            .and_then(|contact| self.stock.action_at(*contact, layer));
         redraw |= self.pressed != pressed;
         if self.pressed != pressed {
             if pressed.is_none()
@@ -2545,6 +3310,7 @@ impl InputInterpreter {
             .map_err(|_| BuiltinRendererError::Gesture)?;
         let mut actions = Vec::new();
         let mut cancel_touch_id = false;
+        let mut blocked = false;
         for gesture in gestures {
             if matches!(
                 gesture,
@@ -2568,14 +3334,17 @@ impl InputInterpreter {
                 cancel_touch_id = true;
                 continue;
             }
+            if let crate::gesture::Gesture::Press(contact) = gesture {
+                blocked |= layer == Layer::Locked
+                    && !self.prompt_covers(contact, overlay_state)
+                    && self.stock.action_at(contact, Layer::Locked).is_none();
+            }
             if let crate::gesture::Gesture::Tap(contact) = gesture
-                && self
-                    .touch_id
-                    .covers_contact(contact, overlay_state, self.fn_pressed)
+                && self.prompt_covers(contact, overlay_state)
             {
                 continue;
             }
-            let Some(action) = self.stock.action_for_gesture(gesture, self.layer()) else {
+            let Some(action) = self.stock.action_for_gesture(gesture, layer) else {
                 continue;
             };
             if self.suppress_tap == Some(action) {
@@ -2590,6 +3359,7 @@ impl InputInterpreter {
             redraw,
             actions,
             cancel_touch_id,
+            blocked,
         })
     }
 
@@ -2606,6 +3376,13 @@ impl InputInterpreter {
     fn cancel_repeat(&mut self) {
         self.repeat = None;
         self.suppress_tap = None;
+    }
+
+    /// Locks or unlocks the bar. A touch or a tap of Fn begun before doesn't count after.
+    fn set_locked(&mut self, locked: bool) {
+        self.locked = locked;
+        self.cancel_touches();
+        self.fn_taps.forget_taps();
     }
 
     fn cancel_touches(&mut self) {
@@ -2646,6 +3423,14 @@ struct FnTaps {
 }
 
 impl FnTaps {
+    /// Forgets the taps so far, but not the row.
+    fn forget_taps(&mut self) {
+        self.touched = true;
+        self.tap_released_at = None;
+        self.taps = 0;
+        self.taps_before_press = 0;
+    }
+
     /// The row that `row` is a subrow of.
     fn parent(&self, row: usize) -> Option<usize> {
         self.parents.get(row).copied().flatten()
@@ -2766,9 +3551,9 @@ const fn action_key(action: StockAction) -> Option<KeyCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::net::UnixStream;
 
     mod display_power;
+    mod locked;
 
     fn dimensions() -> DisplayDimensions {
         DisplayDimensions::new(130, 20).expect("valid synthetic dimensions")
@@ -3268,6 +4053,79 @@ mod tests {
     }
 
     #[test]
+    fn an_idle_wait_ends_with_a_message_the_timeout_or_a_hangup() {
+        let (renderer, hardware) =
+            t1_platform::seqpacket::pair_for_test().expect("local hardware protocol socket pair");
+        let mut connection = HardwareConnection::new(renderer);
+        let long = Duration::from_secs(20);
+        let short = Duration::from_millis(20);
+        let started = Instant::now();
+        let nothing = connection.wait_for_service(Some(dimensions()), short);
+        assert!(matches!(nothing, Ok(None)));
+        assert!(started.elapsed() >= Duration::from_millis(15));
+
+        // Two packets sent together stay two messages, and end the wait early.
+        let client = SeqPacketClient::new(hardware.as_fd());
+        for timestamp in [1, 2] {
+            let frame = wire::encode_service(
+                &Envelope {
+                    request_id: 0,
+                    message: ServiceMessage::InputFrame(input(timestamp, false, Vec::new())),
+                },
+                Some(dimensions()),
+            )
+            .expect("encode input frame");
+            client.send(&frame).expect("deliver input frame");
+        }
+        for timestamp in [1, 2] {
+            let envelope = connection
+                .wait_for_service(Some(dimensions()), long)
+                .expect("wait")
+                .expect("a message");
+            let ServiceMessage::InputFrame(frame) = envelope.message else {
+                panic!("not an input frame");
+            };
+            assert_eq!(frame.monotonic_ns, timestamp);
+        }
+        // Looking without waiting still doesn't wait.
+        let nothing = connection.try_receive_service(Some(dimensions()));
+        assert!(matches!(nothing, Ok(None)));
+
+        drop(hardware);
+        let gone = connection.wait_for_service(Some(dimensions()), long);
+        assert!(matches!(gone, Err(BuiltinRendererError::Transport)));
+        assert!(started.elapsed() < long);
+    }
+
+    #[test]
+    fn only_a_still_untouched_bar_is_idle() {
+        let mut session = session();
+        assert!(!session.is_idle(), "the first frame isn't drawn yet");
+        session.dirty = false;
+        assert!(session.is_idle());
+
+        session.input.fn_pressed = true;
+        assert!(!session.is_idle(), "Fn is held");
+        session.input.fn_pressed = false;
+        assert!(session.is_idle());
+
+        session.set_overlay(Some(OverlayState::Authenticate), None);
+        session.dirty = false;
+        assert!(!session.is_idle(), "the Touch ID prompt is fading in");
+        session.overlay_opacity = session.overlay_target_opacity;
+        assert!(session.is_idle());
+        session.set_overlay(None, None);
+        session.overlay_opacity = session.overlay_target_opacity;
+        session.dirty = false;
+
+        session
+            .input
+            .ingest(&input(1, false, vec![contact(1, 60, 10)]), None)
+            .expect("press");
+        assert!(!session.is_idle(), "a finger is down");
+    }
+
+    #[test]
     fn input_socket_routes_one_cancel_and_consumes_ack_without_release_repeat() {
         let (renderer, hardware) =
             t1_platform::seqpacket::pair_for_test().expect("local hardware protocol socket pair");
@@ -3482,6 +4340,7 @@ mod tests {
                 redraw: true,
                 actions: Vec::new(),
                 cancel_touch_id: false,
+                blocked: false,
             }
         );
         assert!(interpreter.fn_pressed());
@@ -3926,57 +4785,137 @@ mod tests {
         session.about_input(Some(restart));
         session.about_input(None);
         assert!(session.restart_requested);
-        // Done closes it; so does the test screen, which then runs.
+        // Done closes it.
         let done = about_button_x(&session, AboutButton::Done);
         session.about_input(Some(done));
         session.about_input(None);
         assert!(session.about.is_none());
-        session.open_about();
-        let test = about_button_x(&session, AboutButton::TestScreen);
-        session.about_input(Some(test));
+    }
+
+    fn saver_tap(session: &mut RendererSession, wanted: SaverButton) {
+        let page = session.saver_page.as_ref().expect("Screensaver page");
+        let (_, bounds) = page
+            .buttons(session.stock)
+            .into_iter()
+            .find(|(button, _)| *button == wanted)
+            .expect("button");
+        session.about_input(Some(f64::from(bounds.x + bounds.width / 2)));
         session.about_input(None);
-        assert!(session.about.is_none());
-        assert!(session.screensaver.is_some());
     }
 
     #[test]
-    fn leaving_the_test_screen_goes_back_to_the_about_page() {
+    fn the_screensaver_page_plays_one_until_a_touch_and_comes_back() {
         let mut session = about_session();
-        let test = about_button_x(&session, AboutButton::TestScreen);
-        session.about_input(Some(test));
+        let button = about_button_x(&session, AboutButton::Screensaver);
+        session.about_input(Some(button));
         session.about_input(None);
-        assert!(session.screensaver.is_some());
-        // A touch in the middle (the exit zone): back to About, the touch ends there.
-        let outcome = session
-            .observe_input(raw_input(1, false, vec![contact(1, 1_000, 30)]))
-            .expect("exit touch");
-        assert!(outcome.actions.is_empty());
-        assert!(session.screensaver.is_none());
-        assert!(session.about.is_some());
-        session
-            .observe_input(raw_input(2, false, Vec::new()))
-            .expect("release");
-        assert!(
-            session.about.is_some(),
-            "lifting the finger presses nothing"
-        );
-        // Fn: back to About too, and the same press doesn't close it.
-        session.about_input(Some(test));
-        session.about_input(None);
-        assert!(session.screensaver.is_some());
-        session
-            .observe_input(raw_input(3, true, Vec::new()))
-            .expect("fn");
-        assert!(session.screensaver.is_none());
-        assert!(session.about.is_some());
-        // The next Fn press leaves About.
-        session
-            .observe_input(raw_input(4, false, Vec::new()))
-            .expect("fn up");
+        assert!(session.about.is_none() && session.saver_page.is_some());
+        assert!(!session.saver_choice.on, "off unless it's turned on");
+
+        saver_tap(&mut session, SaverButton::Art(SaverArt::Fire));
+        assert!(session.saver_shows());
+        assert_eq!(session.saver_choice.look.art, SaverArt::Fire);
+        assert!(!session.saver_choice.on, "trying one doesn't turn it on");
+        // A touch, or Fn: back on the page, and nothing on it is pressed.
+        let ends = [
+            raw_input(1, false, vec![contact(1, 1_000, 30)]),
+            raw_input(3, true, Vec::new()),
+        ];
+        for (sequence, end) in [2, 4].into_iter().zip(ends) {
+            let outcome = session.observe_input(end).expect("input");
+            assert!(outcome.actions.is_empty());
+            assert!(!session.saver_shows() && !session.saver_played);
+            let page = session.saver_page.as_ref().expect("back on the page");
+            assert_eq!(page.art, SaverArt::Fire);
+            session
+                .observe_input(raw_input(sequence, false, Vec::new()))
+                .expect("release");
+            assert!(session.saver_page.is_some());
+            saver_tap(&mut session, SaverButton::Colours);
+            assert!(!session.saver_shows() && session.saver_page.is_some());
+            let name = session.saver_choice.look.colours.name();
+            assert_eq!(session.saver_page.as_ref().unwrap().colours, name);
+            // It plays in them once it's tapped.
+            saver_tap(&mut session, SaverButton::Art(SaverArt::Fire));
+            assert!(session.saver_shows());
+        }
+        assert_eq!(session.saver_choice.look.colours.name(), "ocean");
         session
             .observe_input(raw_input(5, true, Vec::new()))
-            .expect("fn again");
-        assert!(session.about.is_none());
+            .expect("fn");
+
+        saver_tap(&mut session, SaverButton::Switch);
+        assert!(session.saver_choice.on && !session.saver_shows());
+        assert!(session.saver_page.as_ref().is_some_and(|page| page.on));
+        // Back goes to the About page, Fn to the bar.
+        saver_tap(&mut session, SaverButton::Back);
+        assert!(session.saver_page.is_none() && session.about.is_some());
+        session.open_saver_page(true);
+        for (sequence, pressed) in [(6, false), (7, true)] {
+            session
+                .observe_input(raw_input(sequence, pressed, Vec::new()))
+                .expect("fn");
+        }
+        assert!(session.saver_page.is_none() && session.about.is_none());
+    }
+
+    #[test]
+    fn the_screensaver_page_takes_a_tap_soon_after_a_screensaver() {
+        let mut session = about_session();
+        session.open_saver_page(true);
+        saver_tap(&mut session, SaverButton::Art(SaverArt::Fire));
+        let page = SaverPage {
+            on: false,
+            art: SaverArt::Fire,
+            colours: String::new(),
+            omarchy: false,
+            by_itself: true,
+            pressed: None,
+        };
+        let (_, switch) = page.buttons(session.stock)[1];
+        let x = switch.x + switch.width / 2;
+        let mut input = |ms: u64, down: bool| {
+            session.now = Duration::from_millis(ms);
+            let contacts = if down {
+                vec![contact(1, x, 30)]
+            } else {
+                Vec::new()
+            };
+            session
+                .observe_input(raw_input(ms, false, contacts))
+                .expect("input");
+            session.saver_choice.on
+        };
+        // The touch that ends it, and a bounce as it lifts, press nothing.
+        for (ms, down) in [
+            (10_000, true),
+            (10_080, false),
+            (10_100, true),
+            (10_110, false),
+        ] {
+            assert!(!input(ms, down));
+        }
+        // A tap a moment later counts.
+        input(10_300, true);
+        assert!(input(10_380, false));
+    }
+
+    #[test]
+    fn a_button_can_open_the_screensaver_page() {
+        let (config, problems) = Config::parse(
+            "[[extras]]\nicon = \"custom\"\nlabel = \"Saver\"\nopens = \"screensaver\"\n",
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        let mut session = about_session();
+        session.close_about();
+        session.set_rows(
+            &[("main".to_owned(), Extras::start("main", config.extras))],
+            false,
+        );
+        session.tap_extra(0);
+        assert!(session.saver_page.is_some());
+        saver_tap(&mut session, SaverButton::Back);
+        assert!(session.saver_page.is_none() && session.about.is_none());
     }
 
     #[test]

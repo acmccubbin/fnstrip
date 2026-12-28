@@ -242,7 +242,9 @@ def main():
         function = frames(directory, "function")[0]
         extras = frames(directory, "extras")
         sliders = frames(directory, "sliders")
-        test_screen = frames(directory, "test-screen")
+        savers = frames(directory, "screensavers")
+        with open(os.path.join(directory, "screensavers.txt")) as text:
+            saver_fingers = [line.strip() for line in text]
         intro = frames(directory, "intro")
         sprite_rows = frames(directory, "sprites")
         themes = frames(directory, "themes")
@@ -282,7 +284,6 @@ def main():
     # Unfolded, so the flash and the wordmark stay whole: the middle 1240 px of the bar.
     gif("intro", [strip(frame, "Starting up (startup_animation = \"off\" skips it)", 465, 1705, 0.73)
                   for frame in intro], fps=30, colors=256)
-    gif("test-screen", [fold(frame, "The test screen: triple-tap Fn and hold") for frame in test_screen])
 
     # The web page's versions: the whole bar on one line at its own size, no caption (the
     # page captions them), so every picture looks like the real bar.
@@ -293,8 +294,8 @@ def main():
     video("strip/sliders", [native(frame if x == "-" else finger(frame, int(x))) for frame, x in zip(sliders, fingers)])
     video("strip/extras", [native(frame) for frame in extras])
     video("strip/intro", [native(frame) for frame in intro], fps=30)
-    video("strip/test-screen", [native(frame) for frame in test_screen])
-    for old in ("rows", "sliders", "extras", "intro", "test-screen"):
+    video("strip/screensavers", [native(frame if x == "-" else finger(frame, int(x))) for frame, x in zip(savers, saver_fingers)])
+    for old in ("rows", "sliders", "extras", "intro"):
         path = os.path.join(OUT, "strip", f"{old}.gif")
         if os.path.exists(path):
             os.remove(path)

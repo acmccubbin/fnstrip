@@ -46,6 +46,9 @@ pub enum Layer {
     Controls,
     Function,
     Extras,
+    /// The computer is locked: Esc and the controls' sliders, with room for the padlock (see
+    /// [`StockBar::lock_bounds`]).
+    Locked,
 }
 
 impl Layer {
@@ -321,6 +324,10 @@ const NORMAL_CONTROLS: [NativeControl; 6] = [
     },
 ];
 
+/// From the first media button to the end of the last.
+const LOCK_X: u32 = 1_010;
+const LOCK_RIGHT: u32 = 1_572;
+
 /// Level sliders: icon area at the left (native px), the percentage's right margin, and
 /// the fill colours.
 const SLIDER_ICON_WIDTH: u32 = 72;
@@ -531,7 +538,8 @@ impl StockBar {
         }
         frame.clear(self.theme.background);
         match layer {
-            Layer::Controls => self.render_normal_row(frame, levels, pressed),
+            Layer::Controls => self.render_normal_row(frame, levels, pressed, false),
+            Layer::Locked => self.render_normal_row(frame, levels, pressed, true),
             Layer::Function => self.render_function_row(frame, pressed),
             Layer::Extras => self.render_extras_row(frame, levels, pressed),
         }
@@ -556,6 +564,10 @@ impl StockBar {
         let y = display_coordinate(contact.y());
         match layer {
             Layer::Controls => {}
+            // Its sliders are the controls row's (see `slider_at`); nothing else is a button.
+            Layer::Locked => {
+                return contains(self.escape_bounds(), x, y).then_some(StockAction::Escape);
+            }
             Layer::Function => return self.function_hit_test(x, y),
             Layer::Extras => {
                 if contains(self.escape_bounds(), x, y) {
@@ -585,6 +597,7 @@ impl StockBar {
         frame: &mut Xrgb8888Frame<'_>,
         levels: StockLevels,
         pressed: Option<StockAction>,
+        locked: bool,
     ) -> Result<(), StockSliceError> {
         self.draw_plate(frame, self.escape_bounds(), StockAction::Escape, pressed)?;
         stock_art::draw_label(
@@ -594,7 +607,9 @@ impl StockBar {
             self.theme.label,
         )?;
         for item in self.normal_controls() {
-            if !self.control_visible(item.control) {
+            if !self.control_visible(item.control)
+                || (locked && control_slider(item.control).is_none())
+            {
                 continue;
             }
             if let Some(kind) = control_slider(item.control) {
@@ -872,6 +887,26 @@ impl StockBar {
                 item.control == Control::MediaPlayPause && self.control_visible(item.control)
             })
             .map(|item| item.bounds)
+    }
+
+    /// The locked bar's padlock and clock sit where the controls row has its media buttons, so
+    /// the sliders stay where they are.
+    #[must_use]
+    pub fn lock_bounds(self) -> Rectangle {
+        let x = self.scaled_x(LOCK_X);
+        Rectangle {
+            x,
+            y: self.scaled_y(PLATE_Y),
+            width: self.scaled_x(LOCK_RIGHT).saturating_sub(x).max(1),
+            height: self.scaled_y(PLATE_HEIGHT).max(1),
+        }
+    }
+
+    /// Where the padlock's plate ends. A Touch ID prompt on a locked bar has what's right of it.
+    #[must_use]
+    pub fn lock_right(self) -> u32 {
+        let bounds = self.lock_bounds();
+        (bounds.x + bounds.width).min(self.width())
     }
 
     /// Finishes the live play/pause plate once its spectrum is drawn, as

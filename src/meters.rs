@@ -53,6 +53,10 @@ const HOT_BELOW_CRITICAL: f64 = 20.0;
 const PACKAGE_SENSORS: [(&str, &str); 2] = [("coretemp", "Package id 0"), ("k10temp", "Tctl")];
 const THERMAL_ZONE_TYPE: &str = "x86_pkg_temp";
 /// How often a temperature or fan meter without its sensor looks for it again.
+/// How often fans and batteries are read. The other meters read plain counters, but each of
+/// these reads wakes the processor some ten times (they ask another chip), and they change
+/// slowly: samples in between repeat the last one.
+const SLOW_READ_INTERVAL: Duration = Duration::from_secs(1);
 const SENSOR_SEARCH_INTERVAL: Duration = Duration::from_secs(30);
 /// Network drivers never counted by the `net` meter: the T1's own link to the Mac.
 const SKIPPED_NET_DRIVERS: [&str; 1] = ["apple_t1_ncm"];
@@ -153,6 +157,8 @@ pub struct Meter {
     /// When the temperature or fan meter last looked for its sensor without finding it
     /// (it looks again every [`SENSOR_SEARCH_INTERVAL`], in case its driver loads late).
     searched: Option<Instant>,
+    /// Fan, battery: the last reading, and when (see [`SLOW_READ_INTERVAL`]).
+    slow: Option<(Instant, [f64; 2])>,
     /// Temperature: print °F instead of °C (`temperature_unit = "f"`).
     fahrenheit: bool,
     /// The theme's recolouring of its face.
@@ -207,6 +213,7 @@ impl Meter {
             sensor: None,
             fans: Vec::new(),
             searched: None,
+            slow: None,
             fahrenheit: false,
             tint: FaceTint::None,
         })
@@ -246,7 +253,11 @@ impl Meter {
     #[allow(clippy::cast_precision_loss)]
     pub(crate) fn sample(&mut self) {
         let now = Instant::now();
+        let held = self
+            .slow
+            .filter(|(read, _)| now.duration_since(*read) < SLOW_READ_INTERVAL);
         let sample = match self.kind {
+            Kind::Fan | Kind::Battery if held.is_some() => held.map(|(_, sample)| sample),
             Kind::Memory => read_memory(),
             Kind::Fan => {
                 if self.fans.is_empty() && self.search_due(now) {
@@ -303,6 +314,9 @@ impl Meter {
         let Some(sample) = sample else {
             return;
         };
+        if matches!(self.kind, Kind::Fan | Kind::Battery) && held.is_none() {
+            self.slow = Some((now, sample));
+        }
         if self.history.len() == self.capacity {
             self.history.pop_front();
         }
@@ -790,6 +804,14 @@ fn read_battery() -> Option<Battery> {
             && field(values, "PRESENT") != Some("0")
     })?;
     parse_battery(&values, on_external_power())
+}
+
+/// The battery's charge in percent, and whether it's on power (the locked bar shows it).
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub(crate) fn battery_charge() -> Option<(u8, bool)> {
+    let battery = read_battery()?;
+    Some(((battery.level * 100.0).round() as u8, battery.powered))
 }
 
 /// A battery from its `uevent` values: the charge as now over full (charge or energy,

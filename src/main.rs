@@ -15,7 +15,9 @@ use fnstrip::builtin_renderer;
 use fnstrip::config::{self, Config};
 use fnstrip::desktop_provider::{PROVIDER_ENVIRONMENT, resolve_provider_path};
 use fnstrip::doctor::{self, Mode};
-use fnstrip::{BUILD, RELEASE_SOURCE, SOURCE, T1BRIDGE, VERSION, instance, preview};
+use fnstrip::{
+    BUILD, DEVELOPMENT, RELEASE_SOURCE, SOURCE, T1BRIDGE, VERSION, instance, measure, preview,
+};
 
 const PREVIEW_FILE: &str = "fnstrip-preview.png";
 
@@ -23,15 +25,20 @@ fn help() -> String {
     format!(
         "fnstrip {BUILD}: a Touch Bar renderer for T1 MacBook Pros, on T1Bridge {T1BRIDGE}.\n\n\
          T1Bridge starts it through ~/.config/t1bridge/renderer. Run by hand in a terminal, it\n\
-         checks this machine instead, and offers to set up what's missing.\n\n\
+         says whether the bar is running, or if it isn't set up yet, does what --setup does.\n\n\
          Settings: ~/.config/fnstrip/config.toml (fnstrip --print-default-config explains them).\n\
          Log: journalctl --user -u t1-touchbar.service\n\n\
          Options:\n\
          \x20 --check [CONFIG]          check this machine (and CONFIG instead of your config);\n\
          \x20                           no questions, exits 1 if something's wrong\n\
+         \x20 --setup                   the same check, then offers to fix what's missing, asking\n\
+         \x20                           before each change\n\
          \x20 --preview [CONFIG] [-o FILE]\n\
          \x20                           draw the rows of your config (or CONFIG) to a PNG\n\
          \x20                           (default {PREVIEW_FILE}), without the Touch Bar\n\
+         \x20 --measure [SECONDS] [SCREENSAVER]...\n\
+         \x20                           what the bar costs in CPU and how smoothly it runs, as it\n\
+         \x20                           is and with your screensaver, or others: all, \"plasma:2 ocean\"\n\
          \x20 --print-default-config    print the built-in default config, every setting explained\n\
          \x20 --restart                 restart the running fnstrip: it reads the config again,\n\
          \x20                           and runs a newly installed fnstrip (also on the About page:\n\
@@ -39,7 +46,7 @@ fn help() -> String {
          \x20 --render                  render even in a terminal (for debugging, with T1Bridge's\n\
          \x20                           own renderer stopped)\n\
          \x20 -V, --version             print the version\n\
-         \x20 -h, --help                print this"
+         \x20 -h, -?, --help            print this"
     )
 }
 
@@ -50,13 +57,15 @@ fn main() -> ExitCode {
         Some("--version" | "-V") => {
             let source = if RELEASE_SOURCE {
                 format!("the {VERSION} release's source")
+            } else if DEVELOPMENT {
+                "a development build, not a release".to_owned()
             } else {
                 format!("modified source, not {VERSION}'s release")
             };
             println!("fnstrip {BUILD} (for T1Bridge {T1BRIDGE})\nsource {SOURCE}: {source}");
             ExitCode::SUCCESS
         }
-        Some("--help" | "-h") => {
+        Some("--help" | "-h" | "-?") => {
             println!("{}", help());
             ExitCode::SUCCESS
         }
@@ -76,12 +85,28 @@ fn main() -> ExitCode {
             }
         }
         Some("--preview") => preview_command(&arguments[1..]),
+        Some("--measure") => {
+            let words: Vec<String> = arguments[1..]
+                .iter()
+                .map(|word| word.to_string_lossy().into_owned())
+                .collect();
+            measure::run(&words)
+        }
         Some("--restart") if arguments.len() == 1 => restart_command(),
         Some("--render") if arguments.len() == 1 => render(false),
         // How a restarting fnstrip starts its replacement.
         Some("--render") if arguments.len() == 2 && arguments[1] == "--restarted" => render(true),
-        None if io::stdin().is_terminal() => {
+        Some("--setup") if arguments.len() == 1 => {
             let _ = doctor::run(Mode::Interactive, None);
+            ExitCode::SUCCESS
+        }
+        None if io::stdin().is_terminal() => {
+            // Set up already: a short answer. If not, that's what it was run for.
+            if let Some(answer) = doctor::at_a_glance() {
+                println!("{answer}");
+            } else {
+                let _ = doctor::run(Mode::Interactive, None);
+            }
             ExitCode::SUCCESS
         }
         None => render(false),

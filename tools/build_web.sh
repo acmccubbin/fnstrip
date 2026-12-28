@@ -5,7 +5,11 @@
 # Run from the project root: tools/build_web.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
-(cd web && cargo build --release --locked --target wasm32-unknown-unknown)
+# Without the folders of the machine it's built on: panic messages name source files.
+cargo_home=${CARGO_HOME:-$HOME/.cargo}
+flags="--remap-path-prefix=$PWD=fnstrip --remap-path-prefix=$cargo_home=cargo"
+(cd web && CARGO_ENCODED_RUSTFLAGS="${flags/ --/$'\x1f'--}" \
+  cargo build --release --locked --target wasm32-unknown-unknown)
 target=$(cd web && cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
 wasm="$target/wasm32-unknown-unknown/release/fnstrip_web.wasm"
 {

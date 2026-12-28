@@ -5,7 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting it. If T1Bridge's own bar has the same problem, or the bar stays dark
+        Thanks for reporting it. The [troubleshooting guide](https://github.com/acmccubbin/fnstrip/blob/main/TROUBLESHOOTING.md)
+        may already have the answer. If T1Bridge's own bar has the same problem, or the bar stays dark
         without fnstrip, it's best reported to [T1Bridge](https://github.com/standardagents/t1bridge/issues).
         Security problems: see [SECURITY.md](https://github.com/acmccubbin/fnstrip/blob/main/SECURITY.md) instead.
   - type: textarea

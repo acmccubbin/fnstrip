@@ -10,7 +10,71 @@ ever added; if one is ever renamed, the old name keeps working for a while, and 
 notes here say so. New features come with new settings, which do nothing until you use them. The tests
 load the configs of past releases, to keep it that way.
 
-## [Unreleased]
+## [0.7.0] - 2026-12-28
+
+### Security
+
+- **The bar locks with your screen.** Until now, your buttons, rows, media buttons and the About page worked
+  for anyone while the screen was locked, such as in the moment after opening the lid. Now the bar shows a
+  padlock with the time and battery, and only Esc, brightness, keyboard light and volume work (and F1 to F12,
+  with Fn held). Unlock, and the row that was showing comes back.
+  - It works by itself on Hyprland (0.57 or so and later; tried on Omarchy), and on desktops that tell logind
+    when they lock (not tried). On others, set `locked_status` to a command that says when the screen is
+    locked. To see whether yours works, lock the screen and look for the padlock.
+  - A Touch ID prompt on the locked bar only takes the end by the sensor, where the volume slider is.
+  - `locked_status = "off"` keeps the bar as it was, and `locked_clock` sets the clock's format.
+  - `fnstrip --check` says how the bar knows.
+
+### Added
+
+- **Screensavers for the bar.** Hold Esc for 3 seconds and tap **Screensaver**: plasma, ribbons, a starfield or fire, over the
+  whole bar, in five sets of colours. Tap one to play it; a touch or Fn brings the bar back.
+  - Turned on there, it starts and ends with your desktop's screensaver. By itself on Hyprland, such as with Omarchy's; elsewhere, set
+    `screensaver_status` to a command that says when yours runs. Off unless you turn it on.
+  - With Omarchy's own text and effects too, where they're installed.
+  - A touch or Fn also ends Omarchy's screensaver.
+  - In the config: `screensaver` (with a speed, such as `"plasma:2"`), `screensaver_colors` and `screensaver_effects`. fnstrip
+    doesn't write to your config: a choice made on the bar is kept in `~/.local/state/fnstrip/screensaver`, and counts
+    until you change those settings. `fnstrip --check` says which it is.
+  - `opens = "screensaver"` makes a button of yours open that page.
+- `fnstrip --measure` plays your screensaver, or any you name, and shows what it costs in CPU and how smoothly it runs,
+  next to the bar as it is.
+- `fnstrip --check` finds more of what makes the bar seem broken:
+  - Your buttons use commands that the running bar can't find, as it started without your `PATH`.
+    `fnstrip --setup` offers to add the missing folder.
+  - A key remapper such as keyd is running, which can keep Fn from working.
+  - The bar stopped when you logged out of the desktop, and didn't start when you logged back in (rare).
+    `fnstrip --setup` offers to make it start with every login.
+- [TROUBLESHOOTING.md](TROUBLESHOOTING.md): what to do about a dark or frozen bar, Fn or a button that does
+  nothing, and holding Esc, and how to tell whether a problem is fnstrip's or T1Bridge's.
+
+### Changed
+
+- Once it's set up, plain `fnstrip` in a terminal says whether the bar is running and lists the main commands,
+  instead of checking everything. The check with its offers to fix things is now `fnstrip --setup`. A new
+  download still offers to install itself when you run it.
+- fnstrip wakes the processor far less while nothing moves on the bar, to go easier on the battery: it sleeps
+  until a touch, Fn or something new to show, instead of looking 200 times a second.
+- **Touching the bar now counts as using the computer**, as a key does: the screensaver, the lock and the screen
+  turning off wait while you do, and a touch on the dark bar brings the screen back. By itself on Hyprland (tried
+  on Omarchy); on other desktops, set the new `touch_activity` to a command that tells yours. `"off"` turns it off.
+- **The bar goes dark with the screen on every desktop.** Until now that needed a desktop provider that reports the
+  screen, which fnstrip's own doesn't. Now the kernel is asked if the provider doesn't say. `dark_with_screen = "off"`
+  keeps the bar lit. (Tried on one Mac so far.)
+- New guide, [COMPATIBILITY.md](COMPATIBILITY.md): what depends on your desktop, where it's been tried, what to
+  expect, and what to set or report if yours is different. `fnstrip --check` says what it found, under "Screen".
+- The bar could stay on the controls row after a Touch ID prompt that was gone at once, until the next prompt.
+- The keyboard light could stay on with the screen off, if you were moving its slider just then.
+- The bar could stay dark, or show an old picture for seconds, when the panel's driver lost frames (the kernel
+  log then says `appletbdrm ... Failed to send message`), most noticeably after the screen had been off. fnstrip
+  now notices, and sends the picture again until it gets through.
+- Fan speeds and the battery are read once a second instead of four times, as each reading is costly.
+
+### Removed
+
+- The test screen on the About page, with its frame-rate figures (`fnstrip --measure` has those now) and its full-width sound and camera pictures. The Screensaver
+  page has its place, and its plasma, ribbons, starfield and fire, slower or redrawn. The mic, camera and play/pause buttons keep
+  their live pictures.
 
 ## [0.6.0] - 2026-12-21
 
@@ -273,7 +337,8 @@ every 30 seconds. The `net` meter never counts the T1's own link to the Mac.
 - fnstrip carries a modified copy of T1Bridge's renderer, so T1Bridge fixes to it need merging
   by hand.
 
-[Unreleased]: https://github.com/acmccubbin/fnstrip/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/acmccubbin/fnstrip/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/acmccubbin/fnstrip/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/acmccubbin/fnstrip/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/acmccubbin/fnstrip/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/acmccubbin/fnstrip/compare/v0.4.1...v0.4.2

@@ -11,6 +11,17 @@ body:
       render: text
     validations:
       required: true
+  - type: checkboxes
+    id: desktop
+    attributes:
+      label: With your desktop (leave out what you didn't try)
+      description: >-
+        What to expect: [COMPATIBILITY.md](https://github.com/acmccubbin/fnstrip/blob/main/COMPATIBILITY.md).
+        If you needed a setting for one, such as `locked_status`, please add it below.
+      options:
+        - label: The bar shows a padlock while the screen is locked
+        - label: The bar goes dark while the screen is off
+        - label: The screen stays on while I slide a finger on the bar
   - type: textarea
     id: notes
     attributes:

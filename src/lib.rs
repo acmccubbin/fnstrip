@@ -14,11 +14,15 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const SOURCE: &str = env!("FNSTRIP_SOURCE");
 /// Built from the source of the release `VERSION`, unchanged (`RELEASE-SOURCE` names it).
 pub const RELEASE_SOURCE: bool = matches!(env!("FNSTRIP_RELEASE_SOURCE").as_bytes(), b"yes");
-/// How this fnstrip names itself: its version, or for a build from changed source (a patched
-/// release, or a build between releases) the version with `+modified.<fingerprint>`, so a
-/// report from it says so.
+/// A build on the way to a release: its version ends in `-dev` (`0.7.0-dev` leads up to 0.7.0).
+pub const DEVELOPMENT: bool = is_development(VERSION);
+/// How this fnstrip names itself: its version; for a development build, with `+<fingerprint>`,
+/// which tells two of them apart; and for a build from a release's source with changes (a patch,
+/// say), with `+modified.<fingerprint>`, so a report from it says so.
 pub const BUILD: &str = if RELEASE_SOURCE {
     VERSION
+} else if DEVELOPMENT {
+    concat!(env!("CARGO_PKG_VERSION"), "+", env!("FNSTRIP_SOURCE"))
 } else {
     concat!(
         env!("CARGO_PKG_VERSION"),
@@ -26,10 +30,19 @@ pub const BUILD: &str = if RELEASE_SOURCE {
         env!("FNSTRIP_SOURCE")
     )
 };
+
+const fn is_development(version: &str) -> bool {
+    matches!(version.as_bytes(), [.., b'-', b'd', b'e', b'v'])
+}
+
 /// The `t1bridge` release this is built against: the tag in `Cargo.toml` (a test keeps them in step).
 pub const T1BRIDGE: &str = "v0.1.12";
 
 pub mod about;
+#[cfg(not(target_arch = "wasm32"))]
+mod activity;
+#[cfg(not(target_arch = "wasm32"))]
+mod bar_saver;
 #[cfg(not(target_arch = "wasm32"))]
 mod brightness;
 #[cfg(not(target_arch = "wasm32"))]
@@ -58,14 +71,18 @@ pub mod intro;
 #[cfg(not(target_arch = "wasm32"))]
 mod live;
 #[cfg(not(target_arch = "wasm32"))]
+mod lock;
+#[cfg(not(target_arch = "wasm32"))]
+mod locked_bar;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod measure;
+#[cfg(not(target_arch = "wasm32"))]
 mod media;
 pub mod meters;
 #[cfg(not(target_arch = "wasm32"))]
 mod overlay_labels;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod overlay_state;
-#[cfg(target_arch = "wasm32")]
-pub mod page_feeds;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod picture;
 #[cfg(not(target_arch = "wasm32"))]
@@ -74,7 +91,12 @@ mod png;
 pub mod preview;
 #[cfg(not(target_arch = "wasm32"))]
 mod record;
-pub mod screensaver;
+#[cfg(not(target_arch = "wasm32"))]
+mod saver_choice;
+pub mod saver_page;
+pub mod scenes;
+#[cfg(not(target_arch = "wasm32"))]
+mod screen;
 mod stock_art;
 // Generated upstream art; the slider row no longer draws the −/+ icons.
 pub mod spectrum;
@@ -154,6 +176,11 @@ mod tests {
     fn a_modified_build_says_so_in_its_name() {
         if super::RELEASE_SOURCE {
             assert_eq!(super::BUILD, super::VERSION);
+        } else if super::DEVELOPMENT {
+            assert_eq!(
+                super::BUILD,
+                format!("{}+{}", super::VERSION, super::SOURCE)
+            );
         } else {
             assert_eq!(
                 super::BUILD,
@@ -161,6 +188,8 @@ mod tests {
             );
         }
         assert_eq!(super::SOURCE.len(), 16);
+        assert!(super::is_development("0.7.0-dev"));
+        assert!(!super::is_development("0.7.0"));
     }
 
     #[test]

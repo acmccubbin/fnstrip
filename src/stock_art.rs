@@ -648,6 +648,42 @@ fn in_shield(x: f64, y: f64, top: (f64, f64), half_width: f64, height: f64) -> b
     (x - top.0).abs() <= half_width * (1.0 - taper).powf(0.7)
 }
 
+/// How far an open padlock's shackle is raised at most, in the padlock's units.
+const PADLOCK_LIFT: f64 = 9.0;
+
+/// A padlock in `bounds`, its shackle raised by `open` (0 shut, 1 open; a spring may go a bit
+/// past either). Its body stays put. Not cached, as each step of its opening is another shape.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn draw_padlock(
+    frame: &mut Xrgb8888Frame<'_>,
+    bounds: Rectangle,
+    open: f64,
+    color: Rgb,
+) -> Result<(), FramebufferError> {
+    let scale = f64::from(bounds.height) / f64::from(NATIVE_PLATE_HEIGHT);
+    let width = pixel_extent(24.0 * scale, bounds.width);
+    let height = pixel_extent((32.0 + PADLOCK_LIFT) * scale, bounds.height);
+    let lift = (open * (PADLOCK_LIFT - 2.0)).clamp(0.0, PADLOCK_LIFT);
+    let mask = rasterize(width, height, |x, y| {
+        let (x, y) = (x / scale, y / scale - PADLOCK_LIFT);
+        // The left leg is the long one, which stays in the body.
+        if y >= 15.0 {
+            return padlock(x, y);
+        }
+        (y + lift < 15.0 && padlock(x, y + lift)) || ((3.0..=6.5).contains(&x) && y >= 12.0 - lift)
+    });
+    let place = Rectangle {
+        x: bounds.x + (bounds.width - width) / 2,
+        // Shut, it's in the middle: the room for the raised shackle is above that.
+        y: bounds.y
+            + ((bounds.height - height) / 2)
+                .saturating_sub(pixel_extent(PADLOCK_LIFT / 2.0 * scale, bounds.height)),
+        width,
+        height,
+    };
+    frame.blend_mask(place, &mask, color)
+}
+
 /// Closed padlock in 24x32 units: body plus a seated shackle.
 fn padlock(x: f64, y: f64) -> bool {
     if in_rounded_rect(x, y, (0.0, 15.0, 24.0, 32.0), 3.0) {

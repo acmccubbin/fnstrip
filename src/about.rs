@@ -1,6 +1,6 @@
 //! The About page (Esc held for 3 seconds, on any row): which fnstrip this is,
 //! what state the config and setup are in, and the tools: restart (reads the config again,
-//! and runs a newly installed fnstrip) and the test screen; the logo and text link to the
+//! and runs a newly installed fnstrip) and the Screensaver page; the logo and text link to the
 //! project's page. Drawing and hit-testing only; the renderer fills in the facts and acts on taps.
 
 use crate::framebuffer::{Rectangle, Rgb, Xrgb8888Frame};
@@ -47,7 +47,7 @@ pub enum AboutButton {
     /// The wordmark and the text: the project's home page, in the browser.
     Website,
     Restart,
-    TestScreen,
+    Screensaver,
 }
 
 /// How the status line reads.
@@ -80,7 +80,7 @@ impl AboutPage {
         let gap = scale(GAP, width, NATIVE_WIDTH);
         let mut right = width;
         let mut tools = Vec::new();
-        for button in [AboutButton::TestScreen, AboutButton::Restart] {
+        for button in [AboutButton::Screensaver, AboutButton::Restart] {
             let label_width = LABEL.width(Self::label(button));
             let plate_width = (label_width + 2 * scale(LABEL_PADDING, width, NATIVE_WIDTH))
                 .max(scale(MIN_BUTTON, width, NATIVE_WIDTH));
@@ -144,7 +144,7 @@ impl AboutPage {
             AboutButton::Done => "done",
             AboutButton::Website => "",
             AboutButton::Restart => "Restart",
-            AboutButton::TestScreen => "Test screen",
+            AboutButton::Screensaver => "Screensaver",
         }
     }
 
@@ -308,7 +308,7 @@ mod tests {
             [
                 AboutButton::Done,
                 AboutButton::Restart,
-                AboutButton::TestScreen
+                AboutButton::Screensaver
             ]
         );
         for pair in buttons.windows(2) {
@@ -350,7 +350,7 @@ mod tests {
                     .unwrap();
             let page = AboutPage {
                 tone,
-                pressed: Some(AboutButton::TestScreen),
+                pressed: Some(AboutButton::Screensaver),
                 ..page()
             };
             page.draw(&mut frame, bar(), Theme::DEFAULT).unwrap();
@@ -376,7 +376,7 @@ mod pictures {
             (
                 Tone::Warn,
                 "config: line 12: unknown theme `camo` (and 1 more)",
-                Some(AboutButton::TestScreen),
+                Some(AboutButton::Screensaver),
             ),
             (
                 Tone::Restart,

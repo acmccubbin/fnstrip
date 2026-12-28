@@ -1,9 +1,8 @@
-//! Live inputs for the extras buttons and the test screen: a camera feed (ffmpeg → raw
-//! pictures), the webcam service's preview file (the camera button's picture) and an audio
-//! feed (pw-record → samples) for the spectra (see `spectrum`).
+//! Live inputs for the extras buttons: the webcam service's preview file (the camera button's
+//! picture) and an audio feed (pw-record → samples) for the spectra (see `spectrum`).
 //!
-//! Each feed is a child process plus a reader thread keeping only the latest data; dropping
-//! the feed kills the process.
+//! The audio feed is a child process plus a reader thread keeping only the latest data; dropping
+//! it kills the process.
 
 // Pixel and sample maths is f32; every float-to-int cast is clamped into range first.
 #![allow(
@@ -22,10 +21,8 @@ use std::time::{Duration, SystemTime};
 
 pub(crate) use crate::spectrum::{AudioSource, FFT_SIZE};
 
-/// The built-in camera (H.264 only), and the browser-compatible loopback that
-/// `t1-webcam.service` feeds while it holds the camera.
+/// The built-in camera (H.264 only).
 pub(crate) const CAMERA_DEVICE: &str = "/dev/v4l/by-id/usb-Apple_Inc._iBridge-video-index0";
-const CAMERA_LOOPBACK: &str = "/dev/video10";
 /// In `$XDG_RUNTIME_DIR`: see [`CameraPreview`].
 const CAMERA_PREVIEW: &str = "t1-webcam-preview.bgr0";
 /// A preview older than this isn't live: the camera has stalled (it's rewritten ~12 times a
@@ -35,7 +32,6 @@ const PREVIEW_STALE: Duration = Duration::from_secs(2);
 /// `pw-record` (mono f32 at 48 kHz) into a rolling window of the latest `FFT_SIZE`
 /// samples. Only alive while something shows it.
 pub(crate) struct AudioFeed {
-    pub(crate) source: AudioSource,
     child: Child,
     pub(crate) samples: Arc<Mutex<Vec<f32>>>,
 }
@@ -98,11 +94,7 @@ impl AudioFeed {
                 window.extend_from_slice(&fresh[fresh.len() - keep..]);
             }
         });
-        Some(Self {
-            source,
-            child,
-            samples,
-        })
+        Some(Self { child, samples })
     }
 }
 
@@ -114,98 +106,6 @@ impl AudioFeed {
 }
 
 impl Drop for AudioFeed {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-/// `ffmpeg` decoding the camera into raw XRGB8888 pictures of exactly `width`x`height`
-/// (mirrored, cropped to that shape, then scaled). Only alive while something shows it;
-/// the camera light is on meanwhile.
-pub(crate) struct CameraFeed {
-    child: Child,
-    /// The latest whole picture; empty until the first arrives.
-    pub(crate) frame: Arc<Mutex<Vec<u8>>>,
-}
-
-impl CameraFeed {
-    pub(crate) fn start(width: usize, height: usize) -> Option<Self> {
-        // The camera can only be opened once: while the browser webcam service runs, read
-        // its loopback copy instead.
-        let shared_by_webcam = Command::new("systemctl")
-            .args(["--user", "-q", "is-active", "t1-webcam.service"])
-            .status()
-            .is_ok_and(|status| status.success());
-        let mut command = Command::new("ffmpeg");
-        command.args(["-hide_banner", "-loglevel", "error", "-nostdin"]);
-        command.args(["-fflags", "nobuffer", "-flags", "low_delay"]);
-        if shared_by_webcam {
-            command.args(["-i", CAMERA_LOOPBACK]);
-        } else {
-            command.args([
-                "-f",
-                "v4l2",
-                "-input_format",
-                "h264",
-                "-video_size",
-                "1280x720",
-                "-framerate",
-                "30",
-                "-i",
-                CAMERA_DEVICE,
-            ]);
-        }
-        let spawned = command
-            .args([
-                "-vf",
-                &format!("hflip,crop=iw:iw*{height}/{width},scale={width}:{height}"),
-                "-pix_fmt",
-                "bgr0",
-                "-f",
-                "rawvideo",
-                "-",
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn();
-        let mut child = match spawned {
-            Ok(child) => child,
-            Err(error) => {
-                eprintln!("fnstrip: could not run ffmpeg: {error}");
-                return None;
-            }
-        };
-        eprintln!(
-            "fnstrip: camera {width}x{height} from {}",
-            if shared_by_webcam {
-                CAMERA_LOOPBACK
-            } else {
-                CAMERA_DEVICE
-            }
-        );
-        let mut stdout = child.stdout.take()?;
-        let frame = Arc::new(Mutex::new(Vec::new()));
-        let shared = Arc::clone(&frame);
-        thread::spawn(move || {
-            let mut incoming = vec![0_u8; width * height * 4];
-            while stdout.read_exact(&mut incoming).is_ok() {
-                let Ok(mut latest) = shared.lock() else {
-                    break;
-                };
-                if latest.len() == incoming.len() {
-                    std::mem::swap(&mut *latest, &mut incoming);
-                } else {
-                    latest.clone_from(&incoming);
-                }
-            }
-        });
-        Some(Self { child, frame })
-    }
-}
-
-impl Drop for CameraFeed {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();

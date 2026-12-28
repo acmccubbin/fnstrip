@@ -31,8 +31,10 @@
 <header class="top">
   <a class="brand" href="#">fn<span>strip</span></a>
   <nav>
+    <a href="#new">What's new</a>
     <a href="#features">What it does</a>
     <a href="#rows">See it</a>
+    <a href="#screensaver">Screensavers</a>
     <a href="#play">How it works</a>
     <a href="#examples">Rows</a>
     <a href="#themes">Themes</a>
@@ -91,7 +93,7 @@
       <div class="skins" id="skins" role="group" aria-label="Theme"><span class="muted">Theme</span></div>
       <!-- The example rows for the bar, in each theme; app.js loads one when it's needed. -->
       <div id="row-sheets" hidden><i data-theme="default" data-src="media/rows/bar-default.png"></i><i data-theme="pastel" data-src="media/rows/bar-pastel.png"></i><i data-theme="mono" data-src="media/rows/bar-mono.png"></i><i data-theme="rainbow" data-src="media/rows/bar-rainbow.png"></i></div>
-      <p class="skins-hint"><button id="open-menu" class="chip primary" type="button">Open the menu of rows</button></p>
+      <p class="skins-hint"><button id="open-menu" class="chip primary" type="button">Open the menu of rows</button> <button id="open-saver" class="chip primary" type="button">Try the screensavers</button></p>
       <p class="skins-hint">Double-tap fn (or <kbd>F</kbd>) to see the theme on your own buttons and live meters.</p>
     </div>
     <p class="phone-note">Best on a computer screen (or, of course, the laptop with the Touch Bar):
@@ -102,7 +104,7 @@
       <li><b>Double-tap fn and hold</b> for the menu, with the <a href="#examples">rows you can add</a>: music, weather, timers and more. Tap your way in, and <b>&lsaquo;</b> or fn to go back. They show made-up values here, and their buttons say what they'd run; the mic and camera in Meetings are real, like the ones in your own row.</li>
       <li><b>Drag a slider.</b> Brightness really dims this page; the keyboard one lights the keys. Tap the speaker or keyboard icon to switch them off and on.</li>
       <li><b>Tap play</b> for a little tune: the button lights up with its spectrum, as it does on the bar for any player. Previous and next change the track.</li>
-      <li><b>Pick a theme</b> under the bar. <b>Hold esc for 3 seconds</b> (it fills up) for the About page: Restart, the test screen, and the logo links here.</li>
+      <li><b>Pick a theme</b> under the bar. <b>Hold esc for 3 seconds</b> (it fills up) for the About page: Restart, the <a href="#screensaver">screensavers</a>, and the logo links here.</li>
     </ul>
     <p class="fine">
       <button id="replay" class="link" type="button">Replay the startup animation</button>
@@ -112,16 +114,44 @@
     </p>
   </section>
 
+  <section id="new">
+    <h2>What's new in 0.7.0</h2>
+    <p class="intro-text">The bar now follows your screen: it locks with it, goes dark with it, and has screensavers of its own. Your config keeps working as it is. <a href="https://github.com/acmccubbin/fnstrip/blob/main/CHANGELOG.md">Everything that changed</a> is in the changelog.</p>
+    <div class="callout">
+      <b>Security first: a locked computer has a locked bar.</b> Up to 0.6.0, your buttons still worked for anyone while the screen was locked. Now:
+      <ul>
+        <li><b>Locked, it does the minimum.</b> A padlock, the time and the battery. Only Esc, F1&ndash;F12, brightness, keyboard light and volume work. Your buttons, rows, media keys and the About page don't.</li>
+        <li><b>It checks before it acts.</b> Before a tap runs anything else, fnstrip asks again whether the screen is locked. If it could tell before and then gets no answer, it counts as locked.</li>
+        <li><b>Screen off, bar off.</b> It goes dark with the screen and shows nothing. A touch on it presses nothing.</li>
+      </ul>
+      <p><b>How it was tested:</b> on a real MacBook Pro with Omarchy, by locking it, letting the screen turn off, waking it and unlocking with Touch ID. Automated tests also check that taps on a locked bar run nothing, even just before it notices the lock, or when the answers stop. It hasn't been audited by anyone else.</p>
+      <p><b>On your desktop:</b> locking works by itself on Hyprland (0.57 or later), and should where the desktop tells logind. Others need <a href="#docs">one setting</a>. Lock your screen once and look for the padlock: <b>without it, the bar isn't locked</b>. <a href="https://github.com/acmccubbin/fnstrip/blob/main/COMPATIBILITY.md">What works where</a> &middot; <a href="https://github.com/acmccubbin/fnstrip/blob/main/SECURITY.md">Security notes, and how to report a problem</a></p>
+    </div>
+    <div class="cards">
+      <article><h3>New: screensavers</h3><p>Plasma, ribbons, a starfield or fire across the bar, or Omarchy's own. Off until you turn it on. <a href="#screensaver">See them</a>.</p></article>
+      <article><h3>New: touches count</h3><p>Using the bar counts as using the computer, so the screen stays on. By itself on Hyprland, elsewhere with a setting.</p></article>
+      <article><h3>New: see what it costs</h3><p><code>fnstrip --measure</code> shows the CPU the bar and its screensavers take, and how smoothly they run.</p></article>
+      <article><h3>New: more help</h3><p><code>fnstrip --check</code> finds more problems, and there's a <a href="https://github.com/acmccubbin/fnstrip/blob/main/TROUBLESHOOTING.md">troubleshooting guide</a>.</p></article>
+    </div>
+    <div class="table-wrap"><table>
+      <tr><th>Also</th><th>What's different</th></tr>
+      <tr><td>Changed</td><td>The check that offers to fix things is now <code>fnstrip --setup</code>. Once it's set up, plain <code>fnstrip</code> only says whether the bar is running, and lists the main commands.</td></tr>
+      <tr><td>Changed</td><td>fnstrip wakes the processor far less often while nothing on the bar moves.</td></tr>
+      <tr><td>Fixed</td><td>The bar could stay dark or show an old picture for seconds, mostly after the screen had been off. fnstrip now notices, and sends the picture again.</td></tr>
+      <tr><td>Removed</td><td>The test screen, with its full-width sound and camera pictures. The Screensaver page has its place. The mic, camera and play buttons keep their live pictures.</td></tr>
+    </table></div>
+  </section>
+
   <section id="features">
     <h2>What's on the strip</h2>
     <div class="cards">
       <article><h3>The keys you had, and better</h3><p>Esc, F1&ndash;F12 on <kbd>fn</kbd>, media keys, and sliders for brightness, keyboard light and volume that follow your finger.</p></article>
       <article><h3>Your own buttons</h3><p>Any command, one tap away, lit while it's on: VPN, do-not-disturb, a dev server, a backup.</p></article>
       <article><h3>Live meters</h3><p>CPU, temperature, fans, memory, disk, network and battery, with their history already there when you look.</p></article>
-      <article><h3>Music you can see</h3><p>Play/pause lights up while something plays, with a live spectrum of what you're hearing.</p></article>
+      <article><h3>See your music, mic and camera</h3><p>Play/pause shows a live spectrum of what you're hearing. The mic and camera buttons show theirs, so you know at a glance when they're live.</p></article>
       <article><h3>Rows for everything</h3><p>Meetings, music, weather, timers, screenshots, lights: <a href="#examples">ten rows to copy</a>, a menu to switch between them, and any you make.</p></article>
-      <article><h3>Camera and mic</h3><p>See your camera's picture and your mic's sound on their buttons, so you know at a glance when they're live.</p></article>
       <article><h3>Themes</h3><p>Default, pastel, mono or rainbow, across the whole bar, meters included. Any colour can be changed on top.</p></article>
+      <article><h3>Follows your screen</h3><p>The bar locks with it, goes dark with it, and touching the bar keeps it on. And it has <a href="#screensaver">screensavers</a> of its own.</p></article>
       <article><h3>Safe to try</h3><p>A typo in the config costs only that line, not your setup; if fnstrip stops, T1Bridge's own bar comes back.</p></article>
     </div>
   </section>
@@ -153,12 +183,59 @@
       <figcaption><b>A proper hello.</b> A short light show when the renderer starts. A touch
         or Fn skips it, and <code>startup_animation = "off"</code> turns it off.</figcaption>
     </figure>
+  </section>
+
+  <section id="screensaver">
+    <h2>A screensaver for the bar</h2>
+    <p class="intro-text">Plasma, ribbons, a starfield or fire, right across the strip. On Omarchy, also the text and effects of its own screensaver.</p>
     <figure class="strip">
-      <div class="bezel"><video src="media/strip/test-screen.mp4" width="2170" height="60" muted loop playsinline preload="none" aria-label="The test screen's animations with frame-rate stats"></video></div>
-      <figcaption><b>Test screen.</b> On the About page (hold Esc for 3 seconds):
-        full-colour animations with frame rate, render time and CPU, plus live audio spectra and the
-        camera.</figcaption>
+      <div class="bezel"><video src="media/strip/screensavers.mp4" width="2170" height="60" muted loop playsinline preload="none" aria-label="The Screensaver page, and a tap on each: plasma, ribbons, starfield and fire"></video></div>
+      <figcaption><b>Tap one, and it plays.</b> A touch or fn brings the bar back, and presses nothing. <button id="try-saver" class="link" type="button">Play one on the bar above</button></figcaption>
     </figure>
+    <div class="cards">
+      <article><h3>1. Find it</h3><p>Hold <kbd>esc</kbd> for 3 seconds, then tap <b>Screensaver</b>. Trying them works on every desktop.</p></article>
+      <article><h3>2. Choose</h3><p>Tap one to play it. <b>Colours</b> steps through five sets: each one's own, rainbow, ocean, sunset, and your bar's theme. The next one you play has them.</p></article>
+      <article><h3>3. Turn it on</h3><p>It's <b>off</b> until you tap <b>Off</b>, which turns to <b>On</b>. Then it starts and ends with your desktop's screensaver.</p></article>
+    </div>
+    <details class="ref" open>
+      <summary><h3>How it follows your desktop</h3></summary>
+    <div class="table-wrap"><table>
+      <tr><th>When</th><th>The bar</th><th>Works by itself on</th></tr>
+      <tr><td>The desktop's screensaver starts</td><td>Its own starts too, if it's on, and ends with it.</td><td>Hyprland, such as Omarchy. Elsewhere, <code>screensaver_status</code> can be a command that tells it.</td></tr>
+      <tr><td>You touch the bar, or press <kbd>fn</kbd></td><td>It's back at once. That ends Omarchy's screensaver too.</td><td>Every desktop, for the bar's own.</td></tr>
+      <tr><td>The screen turns off</td><td>It goes dark. A touch on it lights the screen again.</td><td>Going dark: should be every desktop. The touch: Hyprland, or a <code>touch_activity</code> command.</td></tr>
+      <tr><td>The screen locks</td><td>It shows a padlock, the time and the battery. Only Esc, the sliders and F1&ndash;F12 work.</td><td>Hyprland, and desktops that tell logind. Elsewhere, a <code>locked_status</code> command.</td></tr>
+      <tr><td>You're using only the bar</td><td>That counts as using the computer, so the screen stays on.</td><td>Hyprland, or a <code>touch_activity</code> command.</td></tr>
+    </table></div>
+    <p class="muted">So far this has been tried on one Mac, with Omarchy. <a href="https://github.com/acmccubbin/fnstrip/blob/main/COMPATIBILITY.md">What to expect on your desktop</a> has the rest, what to set if yours is different, and how to tell us. <code>fnstrip --check</code> says what it found on yours.</p>
+    </details>
+    <details class="ref">
+      <summary><h3>What does it cost?</h3></summary>
+      <p>Not much, and you can see for yourself. This plays your screensaver on the bar for 10 seconds, and shows how much CPU it takes next to the bar as it is, and how smoothly it runs:</p>
+      <div class="code-head"><span>terminal</span><span class="actions"><button class="chip copy-code" type="button">Copy</button></span></div>
+      <pre class="code"><code>fnstrip --measure</code></pre>
+      <p>Tuning one? Name some to compare, as you'd write them in the config, and for how many seconds each:</p>
+      <div class="code-head"><span>terminal</span><span class="actions"><button class="chip copy-code" type="button">Copy</button></span></div>
+      <pre class="code"><code>fnstrip --measure 20 plasma "plasma:4 ocean" fire
+fnstrip --measure all</code></pre>
+    </details>
+    <details class="ref">
+      <summary><h3>In the config, if you like</h3></summary>
+      <p>The bar never writes to your config. What you choose on it is kept in <code>~/.local/state/fnstrip/screensaver</code>, and counts until you change <code>screensaver</code> or <code>screensaver_colors</code> in the config. Then those count.</p>
+      <div class="code-head"><span>~/.config/fnstrip/config.toml, above the first [[extras]]</span><span class="actions"><button class="chip copy-code" type="button">Copy</button></span></div>
+      <pre class="code"><code>screensaver = "plasma:2"                          # twice as fast
+screensaver_colors = "#1a1b26 #7aa2f7 #bb9af7"    # colours of your own</code></pre>
+      <p>On Omarchy, with its text and only the effects you name, at the speed you like:</p>
+      <div class="code-head"><span>~/.config/fnstrip/config.toml, above the first [[extras]]</span><span class="actions"><button class="chip copy-code" type="button">Copy</button></span></div>
+      <pre class="code"><code>screensaver = "omarchy"
+screensaver_effects = "rain:3 beams waves"</code></pre>
+      <p>And a button of your own that opens the page, in any row:</p>
+      <div class="code-head"><span>a row's file, or config.toml</span><span class="actions"><button class="chip copy-code" type="button">Copy</button></span></div>
+      <pre class="code"><code>[[extras]]
+icon = "custom"
+label = "Screensaver"
+opens = "screensaver"</code></pre>
+    </details>
   </section>
 
   <section id="play">
@@ -296,18 +373,18 @@
         <h3>Download fnstrip and run it</h3>
         <p>One file, for any x86_64 Linux, from the <a class="release-page" href="https://github.com/acmccubbin/fnstrip/releases/latest">latest release</a>. Download it, check it, and run it in a terminal:</p>
         <div class="code-head"><span>terminal</span><span class="actions"><button class="chip copy-code" type="button">Copy</button></span></div>
-        <pre class="code"><code>f=fnstrip-<span class="release-version">0.6.0</span>-x86_64-linux
-curl -LO https://github.com/acmccubbin/fnstrip/releases/download/v<span class="release-version">0.6.0</span>/$f
-curl -LO https://github.com/acmccubbin/fnstrip/releases/download/v<span class="release-version">0.6.0</span>/$f.sha256
+        <pre class="code"><code>f=fnstrip-<span class="release-version">0.7.0</span>-x86_64-linux
+curl -LO https://github.com/acmccubbin/fnstrip/releases/download/v<span class="release-version">0.7.0</span>/$f
+curl -LO https://github.com/acmccubbin/fnstrip/releases/download/v<span class="release-version">0.7.0</span>/$f.sha256
 sha256sum -c $f.sha256 &amp;&amp; chmod +x $f &amp;&amp; ./$f</code></pre>
-        <p>Run by hand, fnstrip doesn't draw anything. It checks your setup and lists what works and what's missing, with full paths. Then it asks, one thing at a time, whether to:</p>
+        <p>The first time you run it by hand, fnstrip doesn't draw anything. It checks your setup and lists what works and what's missing, with full paths. Then it asks, one thing at a time, whether to:</p>
         <ul class="ticks">
           <li>install itself as <code>~/.local/bin/fnstrip</code> and point T1Bridge at it;</li>
           <li>write the default config, every setting explained;</li>
           <li>set up a desktop provider for the volume slider, mute and media keys, if you have none;</li>
           <li>restart T1Bridge's service, so the bar switches to fnstrip.</li>
         </ul>
-        <p class="muted">It never replaces a file of yours and never uses <code>sudo</code>: packages and drivers it can't find are printed as commands for you to run (Arch, Debian/Ubuntu and Fedora named). Run <code>fnstrip</code> again any time to check; <code>fnstrip --check</code> gives the same report without questions.</p>
+        <p class="muted">It never replaces a file of yours and never uses <code>sudo</code>: packages and drivers it can't find are printed as commands for you to run (Arch, Debian/Ubuntu and Fedora named). Later, <code>fnstrip</code> says whether the bar is running, <code>fnstrip --setup</code> goes through this again, and <code>fnstrip --check</code> gives the same report without questions.</p>
       </li>
       <li>
         <h3 id="start">Make it yours <span class="opt">optional</span></h3>
@@ -379,7 +456,7 @@ systemctl --user restart t1-touchbar.service</code></pre>
       <tr><td>Double-tap <kbd>fn</kbd></td><td>Your extras row. It stays until the next <kbd>fn</kbd> press.</td></tr>
       <tr><td>Double-tap <kbd>fn</kbd> and hold</td><td>The menu of your <a href="#add-rows">rows</a>, if you've added it. It stays until you tap one, or press <kbd>fn</kbd>.</td></tr>
       <tr><td>Press <kbd>fn</kbd> once</td><td>Goes back: from a row inside another to the one above, and from any other to the controls.</td></tr>
-      <tr><td>Hold <kbd>esc</kbd> for 3 seconds, on any row</td><td>The About page (the key fills up as you hold; let go early and it's an ordinary Esc). It shows the version, and whether your config has a mistake or has changed, or the setup is missing something. <b>Restart</b> applies a changed config (and runs a newly installed fnstrip), <b>Test screen</b> shows animations with frame rate, render time and CPU (a tap or <kbd>fn</kbd> brings you back), and the logo opens this page. <kbd>fn</kbd> or <b>done</b> to leave.</td></tr>
+      <tr><td>Hold <kbd>esc</kbd> for 3 seconds, on any row</td><td>The About page (the key fills up as you hold; let go early and it's an ordinary Esc). It shows the version, and whether your config has a mistake or has changed, or the setup is missing something. <b>Restart</b> applies a changed config (and runs a newly installed fnstrip), <b>Screensaver</b> has <a href="#screensaver">some to play and choose from</a>, and the logo opens this page. <kbd>fn</kbd> or <b>done</b> to leave.</td></tr>
       <tr><td>Save a changed config</td><td>The About page opens by itself, with Restart lit to apply it.</td></tr>
       <tr><td>Touch, or press <kbd>fn</kbd>, during the startup animation</td><td>Skips it.</td></tr>
     </table></div>
@@ -392,14 +469,22 @@ systemctl --user restart t1-touchbar.service</code></pre>
       <tr><th>Setting</th><th>Values</th><th>What it does</th></tr>
       <tr><td><code>default_row</code></td><td><code>"controls"</code>, <code>"function"</code></td><td>The row shown with fn up; the other one shows while fn is held.</td></tr>
       <tr><td><code>startup_animation</code></td><td><code>"on"</code>, <code>"off"</code></td><td>The light show when the renderer starts.</td></tr>
-      <tr><td><code>debug_gestures</code></td><td><code>"off"</code>, <code>"on"</code></td><td>Retired in 0.4.0: the test screen is on the About page now. Still accepted, and does nothing.</td></tr>
+      <tr><td><code>debug_gestures</code></td><td><code>"off"</code>, <code>"on"</code></td><td>Retired in 0.4.0. Still accepted, and does nothing.</td></tr>
+      <tr><td><code>locked_status</code></td><td><code>"auto"</code>, <code>"off"</code>, or a command</td><td>How fnstrip knows the screen is locked, which locks the bar too. By itself it asks Hyprland, or else logind; a command says so by exiting 0.</td></tr>
+      <tr><td><code>locked_clock</code></td><td><code>"%H:%M"</code>, <code>"off"</code></td><td>The locked bar's clock, in the <code>date</code> command's format.</td></tr>
+      <tr><td><code>screensaver</code></td><td><code>"off"</code>, <code>"plasma"</code>, <code>"ribbons"</code>, <code>"starfield"</code>, <code>"fire"</code>, <code>"omarchy"</code></td><td>What the bar shows while your desktop's screensaver runs; <code>"omarchy"</code> has the text and effects of Omarchy's. <code>"plasma:2"</code> is twice as fast. A choice made <a href="#screensaver">on the bar</a> counts until this or the colours change here.</td></tr>
+      <tr><td><code>screensaver_colors</code></td><td><code>"auto"</code>, <code>"rainbow"</code>, <code>"ocean"</code>, <code>"sunset"</code>, <code>"theme"</code>, or colours such as <code>"#1a1b26 #7aa2f7"</code></td><td>The colours of the screensavers, all but <code>"omarchy"</code>. <code>"theme"</code> has those of the bar.</td></tr>
+      <tr><td><code>screensaver_effects</code></td><td><code>"auto"</code>, or names such as <code>"rain:3 beams"</code></td><td>The only effects <code>"omarchy"</code> may show; a number makes one faster.</td></tr>
+      <tr><td><code>screensaver_status</code></td><td><code>"auto"</code>, or a command</td><td>How fnstrip knows it's running. By itself it asks Hyprland; a command says so by exiting 0.</td></tr>
+      <tr><td><code>dark_with_screen</code></td><td><code>"on"</code>, <code>"off"</code></td><td>The bar goes dark while the screen is off.</td></tr>
+      <tr><td><code>touch_activity</code></td><td><code>"auto"</code>, <code>"off"</code>, or a command</td><td>Touching the bar counts as using the computer, so the screen doesn't turn off or lock under your finger. By itself on Hyprland; elsewhere, a command that tells your desktop. <a href="https://github.com/acmccubbin/fnstrip/blob/main/COMPATIBILITY.md">What works on which desktop</a>.</td></tr>
       <tr><td><code>temperature_unit</code></td><td><code>"c"</code>, <code>"f"</code></td><td>The temperature meter in °C (the default) or °F.</td></tr>
       <tr><td><code>theme</code></td><td><code>"default"</code>, <code>"pastel"</code>, <code>"mono"</code>, <code>"rainbow"</code></td><td>The colours of the whole bar, meters included.</td></tr>
       <tr><td><code>[colors]</code></td><td><code>background</code>, <code>plate</code>, <code>pressed</code>, <code>label</code>, <code>dim</code>, <code>lit</code>, <code>lit_pressed</code>, <code>fill</code>, <code>muted</code> = <code>"#rrggbb"</code></td><td>Changes single colours of the theme.</td></tr>
       <tr><td><code>[[extras]]</code></td><td>up to 10</td><td>One button of the extras row, with the keys below.</td></tr>
       <tr><td>&emsp;<code>icon</code></td><td>toggles: <code>camera</code>, <code>mic</code>, <code>vpn</code>; meters: <code>cpu</code>, <code>mem</code>, <code>disk</code>, <code>net</code>, <code>battery</code>, <code>temp</code>, <code>fan</code>; your own values: <code>custom</code></td><td>Toggles fill in from the left after Esc, meters and custom buttons from the right end.</td></tr>
       <tr><td>&emsp;<code>command</code></td><td>a shell command</td><td>Runs with <code>sh -c</code> when tapped. Optional for meters and custom buttons, but they're buttons too: <code>command = "xterm -e btop"</code> on <code>cpu</code> opens btop (with your terminal in xterm's place).</td></tr>
-      <tr><td>&emsp;<code>opens</code></td><td>e.g. <code>"radio"</code></td><td>Shows that <a href="#add-rows">row</a> when tapped, instead of running a command.</td></tr>
+      <tr><td>&emsp;<code>opens</code></td><td>e.g. <code>"radio"</code></td><td>Shows that <a href="#add-rows">row</a> when tapped, instead of running a command. <code>"screensaver"</code> is the <a href="#screensaver">Screensaver page</a>.</td></tr>
       <tr><td>&emsp;<code>status</code></td><td>a shell command</td><td>Lights the button while it exits 0. Checked every second while the row shows, and after a tap.</td></tr>
       <tr><td>&emsp;<code>at_login</code></td><td>a shell command</td><td>Runs once after each login, such as one that turns the mic on. Not when fnstrip restarts.</td></tr>
       <tr><td>&emsp;<code>interface</code></td><td>e.g. <code>"wg0"</code></td><td>For <code>vpn</code> and <code>net</code>: which network interface to graph.</td></tr>
@@ -481,15 +566,17 @@ stale = "15m"</code></pre>
       <summary><h3>When something's off</h3></summary>
     <div class="table-wrap"><table>
       <tr><th>You see</th><th>Try</th></tr>
-      <tr><td>Anything</td><td>Run <code>fnstrip</code> in a terminal: it checks the setup and says what's missing and how to fix it. <code>fnstrip --check</code> does the same without questions, and shows your home directory as <code>~</code>, so you can paste its output into a bug report.</td></tr>
+      <tr><td>Anything</td><td>Run <code>fnstrip --setup</code> in a terminal: it checks the setup, says what's missing and offers to fix what it can. <code>fnstrip --check</code> does the same without questions, and shows your home directory as <code>~</code>, so you can paste its output into a bug report. The <a href="https://github.com/acmccubbin/fnstrip/blob/main/TROUBLESHOOTING.md">troubleshooting guide</a> has the steps for the common problems.</td></tr>
       <tr id="stops"><td>T1Bridge's own bar, not fnstrip</td><td>T1Bridge starts fnstrip once, and if it exits, shows its own bar until the service restarts: <code>systemctl --user restart t1-touchbar.service</code>. fnstrip restarts itself after a crash, and its desktop provider restarts the service if it's gone altogether (each up to 3 times in half an hour). Still there? Check the link (<code>ls -l ~/.config/t1bridge/renderer</code>) and the log: <code>journalctl --user -u t1-touchbar.service -b</code>.</td></tr>
       <tr><td>A button or setting is missing</td><td>Its line has a mistake: the log names the line and says what's wrong.</td></tr>
-      <tr><td>Volume or media do nothing</td><td>Set up a desktop provider: run <code>fnstrip</code> in a terminal and it offers to. Media keys need a player that supports MPRIS, which most do.</td></tr>
+      <tr><td>Volume or media do nothing</td><td>Set up a desktop provider: run <code>fnstrip --setup</code> in a terminal and it offers to. Media keys need a player that supports MPRIS, which most do.</td></tr>
       <tr><td>A brightness slider moves but nothing changes</td><td>Run <code>fnstrip --check</code>: it tries both lights and says why one can't be set. Version 0.4.0 and older couldn't set the keyboard's on Debian, Ubuntu and Mint: update fnstrip.</td></tr>
       <tr><td>The brightness slider moves, then jumps back</td><td>GNOME's automatic screen brightness may be undoing it. Turn it off in Settings, or run <code>gsettings set org.gnome.settings-daemon.plugins.power ambient-enabled false</code>.</td></tr>
-      <tr><td>The bar is dark or stuck after sleep</td><td>T1Bridge doesn't support suspend yet, so fnstrip can't either. Restarting the Mac should bring the bar back.</td></tr>
+      <tr><td>The bar is dark or stuck after sleep</td><td>T1Bridge doesn't support suspend yet, so fnstrip can't either. Restarting the Mac should bring the bar back. <a href="https://github.com/acmccubbin/fnstrip/blob/main/TROUBLESHOOTING.md#the-bar-is-dark">More about a dark bar</a>.</td></tr>
+      <tr><td>The bar is lit but frozen after you log out of the desktop and back in (rare)</td><td>Start it again: <code>systemctl --user start t1-touchbar.service</code>. <a href="https://github.com/acmccubbin/fnstrip/blob/main/TROUBLESHOOTING.md#the-bar-is-frozen-after-logging-in-again">Why, and how to prevent it</a>.</td></tr>
       <tr><td>Holding Esc doesn't work in an app</td><td>T1Bridge sends Esc as a single tap (<a href="https://github.com/standardagents/t1bridge/issues/71">its issue</a>). In fnstrip, holding it for 3 seconds opens the About page.</td></tr>
-      <tr><td><kbd>fn</kbd> doesn't change the row</td><td>If you use keyd, it may be holding on to the keyboard (<a href="https://github.com/standardagents/t1bridge/issues/55">T1Bridge's issue</a>): try with keyd stopped.</td></tr>
+      <tr><td><kbd>fn</kbd> doesn't change the row</td><td>If you use keyd, it may be holding on to the keyboard (<a href="https://github.com/standardagents/t1bridge/issues/55">T1Bridge's issue</a>): try with keyd stopped. <a href="https://github.com/acmccubbin/fnstrip/blob/main/TROUBLESHOOTING.md#fn-does-nothing">What to do then</a>.</td></tr>
+      <tr><td>A button does nothing, but its command works in a terminal</td><td>The bar may not have your <code>PATH</code>: <a href="https://github.com/acmccubbin/fnstrip/blob/main/TROUBLESHOOTING.md#a-button-does-nothing-but-its-command-works-in-a-terminal">how to add to it</a>.</td></tr>
       <tr><td>The camera button stays dark</td><td>It shows the picture from the webcam service: set up <a href="https://github.com/acmccubbin/fnstrip/tree/main/contrib/t1-webcam"><code>contrib/t1-webcam</code></a>, which also makes the camera work in browsers.</td></tr>
       <tr><td>Something else</td><td>Create <code>$XDG_RUNTIME_DIR/fnstrip-record</code>: fnstrip then logs events and keeps every frame, so you can replay what happened. Then <a href="https://github.com/acmccubbin/fnstrip/issues/new/choose">open an issue</a> with the output of <code>fnstrip --check</code>.</td></tr>
     </table></div>
@@ -499,16 +586,17 @@ stale = "15m"</code></pre>
   <section id="light" class="split">
     <div>
       <h2>Light on your laptop</h2>
-      <p>The renderer only draws when something changes, and the meters read a few small files from <code>/proc</code> and <code>/sys</code> four times a second. They keep doing so in the background, so the extras row opens on full graphs, but only one plate's width of history is kept, in memory.</p>
+      <p>The renderer only draws when something changes, and the meters read a few small files from <code>/proc</code> and <code>/sys</code>, one to four times a second. They keep doing so in the background, so the extras row opens on full graphs, but only one plate's width of history is kept, in memory.</p>
       <p>Whether music is playing comes from a single listener on the session bus that wakes only when a player changes state.</p>
       <p class="muted">Measured on a 15&Prime; 2016 MacBook Pro with the screen on.</p>
     </div>
     <div><div class="table-wrap"><table>
       <tr><th>Bar showing</th><th>CPU, one core</th></tr>
-      <tr><td>Controls, nothing playing</td><td>about 2%</td></tr>
-      <tr><td>Music playing, spectrum on play/pause</td><td>about 4%</td></tr>
+      <tr><td>Nothing moving</td><td>under 1%</td></tr>
+      <tr><td>Music playing, spectrum on play/pause</td><td>about 4% (in 0.6.0)</td></tr>
+      <tr><td>A <a href="#screensaver">screensaver</a></td><td>2% to 13%</td></tr>
     </table></div>
-    <p class="muted small">Plus the desktop provider's once-a-second status check, which depends on the provider.</p></div>
+    <p class="muted small">fnstrip's own share. The commands of your buttons, a desktop provider and T1Bridge's service come on top: on that Mac, about 4% with nothing moving. <code>fnstrip --measure</code> shows yours.</p></div>
   </section>
 
   <section id="privacy" class="split">
@@ -531,6 +619,8 @@ stale = "15m"</code></pre>
     <div class="faq">
       <details><summary>Which Macs does it work on?</summary>
         <p>MacBook Pros with a T1 chip and a Touch Bar: the 2016 and 2017 models (MacBookPro13,2, 13,3, 14,2 and 14,3), wherever T1Bridge runs. It's developed on a 15&Prime; 2016, and reported working on a 13&Prime; (A1706) with Linux Mint; reports from others are welcome.</p></details>
+      <details><summary>Does it need Hyprland or Omarchy?</summary>
+        <p>No. The bar, buttons, rows, meters and sliders don't depend on the desktop. Locking the bar with the screen, going dark with it, and keeping the screen on while you touch the bar do, in part: by themselves on Hyprland, and elsewhere sometimes with a setting. Where that's not possible, they're left out and the rest works. <a href="https://github.com/acmccubbin/fnstrip/blob/main/COMPATIBILITY.md">What works on which desktop</a>, and where it's been tried.</p></details>
       <details id="other-macs"><summary>I have a T2 Intel Mac, or an M1 or M2 MacBook Pro.</summary>
         <p>Those Touch Bars work differently. Use <a href="https://github.com/AsahiLinux/tiny-dfr">tiny-dfr</a>, from the Asahi Linux project: it covers the T2 models and the Apple Silicon MacBook Pros with a Touch Bar (the 13&Prime; M1 and M2; later Macs dropped it).</p></details>
       <details><summary>Does it change how T1Bridge or Touch ID work?</summary>
@@ -546,7 +636,7 @@ stale = "15m"</code></pre>
       <details><summary>Can I add my own icons?</summary>
         <p>Yes, on custom buttons: <code>image</code> takes an emoji, or a PNG picture of yours. See <a href="#docs">custom buttons</a>.</p></details>
       <details><summary>Will it hurt my battery?</summary>
-        <p>Barely: about 2% of one core with the screen on and nothing playing. See <a href="#light">the numbers</a>.</p></details>
+        <p>Barely: fnstrip itself takes under 1% of one core while nothing moves on the bar. See <a href="#light">the numbers</a>.</p></details>
       <details><summary>Something broke. What now?</summary>
         <p>Remove the link and restart the service (above), and you're back on T1Bridge's bar. Then <a href="#docs">the reference</a> and the log usually say why. Still stuck? If you're comfortable doing so, <a href="https://github.com/acmccubbin/fnstrip/issues/new/choose">open an issue on GitHub</a>: the form asks for what's needed, and it doesn't have to be perfect.</p></details>
     </div>

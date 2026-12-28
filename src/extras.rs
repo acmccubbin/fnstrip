@@ -227,6 +227,20 @@ impl Worker {
     }
 }
 
+/// The time to note for a sample of the meters at `now`, if one is due after the `last`: when it
+/// was due, so that looking a little late each time doesn't slow the graphs down.
+fn next_sample(last: Option<Instant>, now: Instant) -> Option<Instant> {
+    let Some(last) = last else {
+        return Some(now);
+    };
+    let late = now.duration_since(last).checked_sub(METER_INTERVAL)?;
+    Some(if late < METER_INTERVAL {
+        last + METER_INTERVAL
+    } else {
+        now
+    })
+}
+
 fn shell(command: &str) -> Command {
     let mut shell = Command::new("sh");
     shell.arg("-c").arg(command).stdin(Stdio::null());
@@ -401,14 +415,14 @@ impl LiveFaces {
                 .collect();
             self.meters_sampled = None;
         }
-        if self.meters.is_empty()
-            || self
-                .meters_sampled
-                .is_some_and(|sampled| sampled.elapsed() < METER_INTERVAL)
-        {
+        let now = Instant::now();
+        let Some(sampled) = next_sample(self.meters_sampled, now) else {
+            return;
+        };
+        if self.meters.is_empty() {
             return;
         }
-        self.meters_sampled = Some(Instant::now());
+        self.meters_sampled = Some(sampled);
         for (_, meter) in &mut self.meters {
             meter.sample();
         }
@@ -589,6 +603,25 @@ fn keep<T>(
 mod tests {
     use super::*;
     use crate::config::Config;
+
+    #[test]
+    fn meters_keep_their_pace_when_looked_at_late() {
+        let start = Instant::now();
+        let after = |millis| start + Duration::from_millis(millis);
+        assert_eq!(next_sample(None, start), Some(start));
+        assert_eq!(next_sample(Some(start), after(249)), None);
+        // Looking every 40 ms, 10 s still take 40 samples.
+        let (mut last, mut samples) = (start, 0);
+        for look in (0..=10_000).step_by(40) {
+            if let Some(sampled) = next_sample(Some(last), after(look)) {
+                last = sampled;
+                samples += 1;
+            }
+        }
+        assert_eq!(samples, 40);
+        // After a long gap (sleep), it doesn't catch up.
+        assert_eq!(next_sample(Some(start), after(60_000)), Some(after(60_000)));
+    }
 
     #[test]
     fn a_login_counts_once() {

@@ -12,10 +12,12 @@ use std::io::Write as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::config::{SaverArt, SaverColours};
 use crate::framebuffer::Xrgb8888Frame;
 use crate::intro::{self, Intro};
 use crate::meters::Meter;
-use crate::screensaver::Screensaver;
+use crate::saver_page::{SaverButton, SaverPage};
+use crate::scenes::Scenes;
 use crate::spectrum::{Spectrum, draw_mic_spectrum};
 use crate::stock_slice::{ExtraIcon, Layer, StockBar, StockCapabilities, StockLevels};
 use crate::theme::{FaceTint, Theme};
@@ -379,27 +381,53 @@ fn render_intro(levels: StockLevels) {
     }
 }
 
-/// The test screen's animations, in real time so they run at their own pace.
-fn render_test_screen() {
-    let mut saver = Screensaver::new(WIDTH, HEIGHT, 1);
-    let mut out = File::create(output().join("test-screen.raw")).unwrap();
-    let mut pixels = vec![0; FRAME_BYTES];
-    let mut id = 0;
-    for scene in 0..4 {
-        if scene > 0 {
-            saver.next_scene();
+/// The Screensaver page, a tap on each of its screensavers, and what that plays. Omarchy's
+/// needs Omarchy, so it's left out.
+fn render_screensavers() {
+    let theme = Theme::default();
+    let bar = StockBar::new(WIDTH, HEIGHT, StockCapabilities::default()).unwrap();
+    let mut out = File::create(output().join("screensavers.raw")).unwrap();
+    let mut fingers = File::create(output().join("screensavers.txt")).unwrap();
+    for art in SaverArt::ALL {
+        if art == SaverArt::Omarchy {
+            continue;
         }
-        for _ in 0..38 {
-            std::thread::sleep(FRAME_TIME);
-            saver.tick();
-            saver.render(&mut pixels);
-            saver.submitted(id);
-            saver.released(id);
-            id += 1;
+        let button = SaverButton::Art(art);
+        let mut page = SaverPage {
+            on: true,
+            art,
+            colours: "auto".to_owned(),
+            omarchy: false,
+            by_itself: true,
+            pressed: None,
+        };
+        let (_, bounds) = page
+            .buttons(bar)
+            .into_iter()
+            .find(|(one, _)| *one == button)
+            .unwrap();
+        for frame in 0..14 {
+            let touched = frame >= 6;
+            page.pressed = touched.then_some(button);
+            let mut pixels = vec![0; FRAME_BYTES];
+            let mut target = Xrgb8888Frame::new(WIDTH, HEIGHT, WIDTH * 4, &mut pixels).unwrap();
+            page.draw(&mut target, bar, theme).unwrap();
             out.write_all(&pixels).unwrap();
+            if touched {
+                writeln!(fingers, "{}", bounds.x + bounds.width / 2).unwrap();
+            } else {
+                writeln!(fingers, "-").unwrap();
+            }
+        }
+        let mut scenes = Scenes::new(WIDTH as usize, HEIGHT as usize, &SaverColours::Own, theme);
+        for frame in 0..45 {
+            let mut pixels = vec![0; FRAME_BYTES];
+            let since = Duration::from_secs(20) + FRAME_TIME * frame;
+            scenes.draw(art, &mut pixels, since, 100);
+            out.write_all(&pixels).unwrap();
+            writeln!(fingers, "-").unwrap();
         }
     }
-    saver.finish();
 }
 
 #[test]
@@ -422,5 +450,5 @@ fn render_demo_frames() {
     render_sprite_rows();
     render_sliders();
     render_extras();
-    render_test_screen();
+    render_screensavers();
 }

@@ -10,11 +10,13 @@ use std::cell::RefCell;
 use std::time::Duration;
 
 use fnstrip::about::{AboutButton, AboutPage, Tone};
+use fnstrip::config::{SaverArt, SaverColours};
 use fnstrip::framebuffer::{Rectangle, Rgb, Xrgb8888Frame};
 use fnstrip::intro::Intro;
 use fnstrip::meters::Meter;
-use fnstrip::screensaver::{Screensaver, Zone};
-use fnstrip::spectrum::{AudioSource, FFT_SIZE, Spectrum, draw_mic_spectrum, face_bars};
+use fnstrip::saver_page::{SaverButton, SaverPage};
+use fnstrip::scenes::Scenes;
+use fnstrip::spectrum::{FFT_SIZE, Spectrum, draw_mic_spectrum, face_bars};
 use fnstrip::stock_slice::{
     ExtraIcon, FunctionKey, Layer, StockAction, StockBar, StockCapabilities, StockLevels,
 };
@@ -46,12 +48,8 @@ struct Page {
     /// The camera picture for its button, RGBA from the page, and whether there is one.
     camera: Vec<u8>,
     camera_ready: bool,
-    /// The test screen while it runs, its frame (XRGB8888, kept between frames: some scenes
-    /// redraw only parts), the last frame id handed out, and the camera picture it wants.
-    test: Option<Screensaver>,
-    test_pixels: Vec<u8>,
-    test_frame: u64,
-    test_camera: Vec<u8>,
+    /// The screensaver that was last started.
+    saver: Option<(SaverArt, Scenes)>,
     /// The last row drawn (XRGB8888), for the startup animation to play over.
     row: Vec<u8>,
     /// What the page reads: RGBA.
@@ -76,10 +74,7 @@ thread_local! {
         ],
         camera: vec![0; PLATE * HEIGHT as usize * 4],
         camera_ready: false,
-        test: None,
-        test_pixels: vec![0; BYTES],
-        test_frame: 0,
-        test_camera: Vec::new(),
+        saver: None,
         row: vec![0; BYTES],
         out: vec![0; BYTES],
         intro: Intro::new(WIDTH, HEIGHT),
@@ -254,9 +249,6 @@ pub extern "C" fn audio_update(which: u32, dt: f32) {
         let (samples, spectrum) = &mut page.audio[which];
         spectrum.analyse(samples);
         spectrum.settle_by(dt);
-        // The test screen's spectrum scenes listen to the same audio.
-        let source = [AudioSource::Input, AudioSource::Speakers][which];
-        fnstrip::page_feeds::set_samples(source, samples);
     });
 }
 
@@ -361,7 +353,7 @@ const ABOUT_BUTTONS: [AboutButton; 4] = [
     AboutButton::Done,
     AboutButton::Website,
     AboutButton::Restart,
-    AboutButton::TestScreen,
+    AboutButton::Screensaver,
 ];
 
 fn about_bar(page: &Page) -> StockBar {
@@ -371,7 +363,7 @@ fn about_bar(page: &Page) -> StockBar {
 }
 
 /// The About page, RGBA. `pressed`: 0 nothing, then 1 done, 2 the website (the logo and
-/// text), 3 Restart, 4 Test screen; `restarting` 1 while Restart runs; `buttons`: how many
+/// text), 3 Restart, 4 Screensaver; `restarting` 1 while Restart runs; `buttons`: how many
 /// extras buttons the config has.
 #[unsafe(no_mangle)]
 pub extern "C" fn about(pressed: u32, restarting: u32, buttons: u32) -> *const u8 {
@@ -465,118 +457,107 @@ impl Page {
     }
 }
 
-// ---- The test screen (About page → Test screen): the renderer's own -----------------------
+// ---- The Screensaver page (About page → Screensaver) and what it plays --------------------
 
-/// Starts the test screen (as the bar does: up to three frames in flight).
-#[unsafe(no_mangle)]
-pub extern "C" fn test_start() {
-    PAGE.with_borrow_mut(|page| {
-        page.test = Some(Screensaver::new(WIDTH, HEIGHT, 3));
-        page.test_pixels.fill(0);
-    });
+/// The page has all but Omarchy's, which needs Omarchy's program.
+fn saver_art(index: u32) -> SaverArt {
+    SaverArt::ALL
+        .get(index as usize)
+        .copied()
+        .filter(|art| *art != SaverArt::Omarchy)
+        .unwrap_or(SaverArt::Plasma)
 }
 
-/// The test screen's next frame (RGBA), or null when it isn't running.
+fn saver_colours(index: u32) -> &'static str {
+    SaverColours::NAMES
+        .get(index as usize)
+        .copied()
+        .unwrap_or("auto")
+}
+
+fn saver_button(code: u32) -> Option<SaverButton> {
+    match code {
+        1 => Some(SaverButton::Back),
+        2 => Some(SaverButton::Switch),
+        3 => Some(SaverButton::Colours),
+        10.. => Some(SaverButton::Art(saver_art(code - 10))),
+        _ => None,
+    }
+}
+
+fn saver_state(on: bool, art: u32, colours: u32, pressed: u32) -> SaverPage {
+    SaverPage {
+        on,
+        art: saver_art(art),
+        colours: saver_colours(colours).to_owned(),
+        omarchy: false,
+        by_itself: true,
+        pressed: saver_button(pressed),
+    }
+}
+
+/// The Screensaver page, RGBA. `on`: 1 if it starts by itself; `art` and `colours`: which, in
+/// `SaverArt::ALL` and `SaverColours::NAMES` order; `pressed`: as `saver_hit` numbers them.
 #[unsafe(no_mangle)]
-pub extern "C" fn test_frame() -> *const u8 {
+pub extern "C" fn saver_page(on: u32, art: u32, colours: u32, pressed: u32) -> *const u8 {
     PAGE.with_borrow_mut(|page| {
-        let Some(test) = page.test.as_mut() else {
-            return std::ptr::null();
-        };
-        // The browser shows a frame at the next paint: the previous one is "released" now.
-        if page.test_frame > 0 {
-            test.released(page.test_frame);
-        }
-        test.render(&mut page.test_pixels);
-        page.test_frame += 1;
-        test.submitted(page.test_frame);
-        to_rgba(&page.test_pixels, &mut page.out);
+        let bar = about_bar(page);
+        let theme = page.theme;
+        let saver = saver_state(on != 0, art, colours, pressed);
+        draw(&mut page.row, |frame| saver.draw(frame, bar, theme));
+        to_rgba(&page.row, &mut page.out);
         page.out.as_ptr()
     })
 }
 
-/// Advances the test screen's clock work (warm-up, the stats window).
+/// What's at `x` on the Screensaver page: 0 nothing, 1 back, 2 off or on, 3 the colours,
+/// 10 + n the screensaver n.
 #[unsafe(no_mangle)]
-pub extern "C" fn test_tick() {
-    PAGE.with_borrow_mut(|page| {
-        if let Some(test) = page.test.as_mut() {
-            test.tick();
-        }
-    });
-}
-
-/// What a tap at `x` does: 0 next scene, 1 next buffer count, 2 leave.
-#[unsafe(no_mangle)]
-pub extern "C" fn test_zone(x: u32) -> u32 {
-    PAGE.with_borrow(|page| match page.test.as_ref().map(|test| test.zone(x)) {
-        Some(Zone::NextScene) => 0,
-        Some(Zone::NextBuffering) => 1,
-        _ => 2,
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn test_next_scene() {
-    PAGE.with_borrow_mut(|page| page.test.as_mut().map(Screensaver::next_scene));
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn test_next_buffering() {
-    PAGE.with_borrow_mut(|page| page.test.as_mut().map(Screensaver::next_buffering));
-}
-
-/// Closes the test screen.
-#[unsafe(no_mangle)]
-pub extern "C" fn test_stop() {
-    PAGE.with_borrow_mut(|page| {
-        if let Some(mut test) = page.test.take() {
-            test.finish();
-        }
-    });
-}
-
-/// What the current scene wants from the page: bit 0 the mic, bit 1 the speakers (what's
-/// playing), bit 2 the camera (at `test_camera_size`).
-#[unsafe(no_mangle)]
-pub extern "C" fn test_wants() -> u32 {
+pub extern "C" fn saver_hit(x: u32) -> u32 {
     PAGE.with_borrow(|page| {
-        let audio = match page.test.as_ref().and_then(Screensaver::listening_to) {
-            Some(AudioSource::Input) => 1,
-            Some(AudioSource::Speakers) => 2,
+        let hit = saver_state(false, 0, 0, 0).button_at(about_bar(page), f64::from(x));
+        match hit {
             None => 0,
-        };
-        audio
-            | if fnstrip::page_feeds::camera_size().is_some() {
-                4
-            } else {
-                0
-            }
+            Some(SaverButton::Back) => 1,
+            Some(SaverButton::Switch) => 2,
+            Some(SaverButton::Colours) => 3,
+            Some(SaverButton::Art(art)) => SaverArt::ALL
+                .iter()
+                .position(|one| *one == art)
+                .and_then(|index| u32::try_from(index).ok())
+                .map_or(0, |index| index + 10),
+        }
     })
 }
 
-/// The camera picture size the test screen wants, as width << 16 | height (0: none).
+/// How many sets of colours there are.
 #[unsafe(no_mangle)]
-pub extern "C" fn test_camera_size() -> u32 {
-    fnstrip::page_feeds::camera_size().map_or(0, |(width, height)| {
-        u32::try_from(width).unwrap_or(0) << 16 | u32::try_from(height).unwrap_or(0)
-    })
+pub extern "C" fn saver_colour_sets() -> u32 {
+    u32::try_from(SaverColours::NAMES.len()).unwrap_or(1)
 }
 
-/// Where the page writes the test screen's camera picture (RGBA at `test_camera_size`).
+/// Starts screensaver `art` in `colours`, in the theme of now.
 #[unsafe(no_mangle)]
-pub extern "C" fn test_camera_buffer() -> *mut u8 {
+pub extern "C" fn saver_start(art: u32, colours: u32) {
     PAGE.with_borrow_mut(|page| {
-        let size =
-            fnstrip::page_feeds::camera_size().map_or(0, |(width, height)| width * height * 4);
-        page.test_camera.resize(size, 0);
-        page.test_camera.as_mut_ptr()
-    })
+        let colours = SaverColours::named(saver_colours(colours)).unwrap_or(SaverColours::Own);
+        let scenes = Scenes::new(WIDTH as usize, HEIGHT as usize, &colours, page.theme);
+        page.saver = Some((saver_art(art), scenes));
+    });
 }
 
-/// The camera picture is written: hand it to the test screen.
+/// It, `ms` milliseconds after its start (RGBA), or null when none was started.
 #[unsafe(no_mangle)]
-pub extern "C" fn test_camera_commit() {
-    PAGE.with_borrow(|page| fnstrip::page_feeds::set_camera_frame(&page.test_camera));
+pub extern "C" fn saver_frame(ms: u32) -> *const u8 {
+    PAGE.with_borrow_mut(|page| {
+        let Some((art, scenes)) = page.saver.as_mut() else {
+            return std::ptr::null();
+        };
+        let since = Duration::from_millis(u64::from(ms));
+        scenes.draw(*art, &mut page.row, since, 100);
+        to_rgba(&page.row, &mut page.out);
+        page.out.as_ptr()
+    })
 }
 
 /// The startup animation at `ms` milliseconds, over the last row drawn; RGBA frame.

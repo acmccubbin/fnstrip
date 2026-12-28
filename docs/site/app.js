@@ -287,14 +287,14 @@
   // ---- The About page: the renderer's own (src/about.rs) ------------------------------------
 
   const REPO = document.querySelector('meta[name="fnstrip-repo"]')?.content ?? 'https://github.com/acmccubbin/fnstrip';
-  // Numbered as the page's about(): 1 done, 2 the logo and text, 3 Restart, 4 Test screen.
+  // Numbered as the page's about(): 1 done, 2 the logo and text, 3 Restart, 4 Screensaver.
   const about = { open: false, pressed: 0, started: 0, restarting: false };
 
   function openAbout() {
     if (!rust || about.open) return;
     if (intro.running) stopIntro();
     Object.assign(about, { open: true, pressed: 0, started: 0, restarting: false });
-    say('<b>About</b>: the version and how your config and setup are. Restart applies a changed config, Test screen measures the bar, and the logo opens the project page. fn or done to leave.');
+    say('<b>About</b>: the version and how your config and setup are. Restart applies a changed config, Screensaver has some to play, and the logo opens the project page. fn or done to leave.');
   }
 
   function closeAbout() {
@@ -320,8 +320,7 @@
         playIntro();
       }, 400);
     } else if (button === 4) {
-      closeAbout();
-      testScreen.start();
+      saver.show(true);
     }
   }
 
@@ -416,20 +415,6 @@
       this.ready = false;
       this.video?.remove();
       rust?.camera_ready(0);
-    },
-    /** The test screen's camera picture, at the size it asks for (width << 16 | height). */
-    testCanvas: document.createElement('canvas'),
-    feedTest(size) {
-      const width = size >> 16;
-      const height = size & 0xffff;
-      if (!width || !height) return;
-      const canvas = this.testCanvas;
-      if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
-      const g = canvas.getContext('2d', { willReadFrequently: true });
-      this.cover(g, width, height);
-      const picture = g.getImageData(0, 0, width, height).data;
-      new Uint8Array(rust.memory.buffer, rust.test_camera_buffer(), picture.length).set(picture);
-      rust.test_camera_commit();
     },
     /** The video into a width x height canvas: its full width, a band through the middle, mirrored. */
     cover(g, width, height) {
@@ -732,8 +717,14 @@
     }
     const x = barX(event);
     if (x === null) return;
-    if (testScreen.running) {
-      testScreen.tap(x);
+    if (saver.playing) {
+      saver.end();
+      return;
+    }
+    if (saver.open) {
+      display.setPointerCapture(event.pointerId);
+      saver.touched = rust ? rust.saver_hit(Math.max(0, Math.round(x))) : 0;
+      saver.pressed = saver.touched;
       return;
     }
     if (about.open) {
@@ -762,6 +753,13 @@
       panning.last = now;
       return;
     }
+    if (saver.open) {
+      const x = barX(event);
+      if (saver.touched && x !== null) {
+        saver.pressed = rust.saver_hit(Math.max(0, Math.round(x))) === saver.touched ? saver.touched : 0;
+      }
+      return;
+    }
     if (about.open) {
       const x = barX(event);
       if (about.started && x !== null) {
@@ -785,6 +783,13 @@
     pointers.delete(event.pointerId);
     if (panning) {
       if (pointers.size < 2) panning = null;
+      return;
+    }
+    if (saver.open) {
+      const button = event.type === 'pointerup' ? saver.pressed : 0;
+      saver.pressed = 0;
+      saver.touched = 0;
+      if (button) saver.act(button);
       return;
     }
     if (about.open) {
@@ -826,7 +831,7 @@
   function openRow(name) {
     if (!ROWS[name]) return;
     if (intro.running) stopIntro();
-    if (testScreen.running) testScreen.stop();
+    if (saver.open) saver.leave();
     if (about.open) closeAbout();
     Object.assign(state, { row: name, extras: false, pressed: null });
     panTarget = 0;
@@ -903,15 +908,11 @@
     const now = performance.now();
     state.fnDown = true;
     fnKey.classList.add('down');
-    if (testScreen.running || about.open) {
-      // A new Fn press leaves the test screen (back to the About page it was started
-      // from) or the About page, as on the bar.
-      if (testScreen.running) {
-        testScreen.stop();
-        openAbout();
-      } else {
-        closeAbout();
-      }
+    if (saver.open || about.open) {
+      // A new Fn press ends a playing screensaver (back on its page), or leaves the page.
+      if (saver.playing) saver.end();
+      else if (saver.open) saver.leave();
+      else closeAbout();
       chainOver = true;
       before = 0;
       fnDownAt = now;
@@ -977,74 +978,70 @@
   window.addEventListener('blur', fnRelease);
   document.addEventListener('pointermove', () => { sim.busy += 0.004; }, { passive: true });
 
-  // ---- The test screen: the renderer's own (src/screensaver.rs) ---------------------------
-  // On the About page (hold Esc for 3 seconds). Its scenes, frame-rate and render-time stats, buffer counts and
-  // tap zones are the bar's own code, timed by this browser. The
-  // page supplies what a scene asks for: your mic, what's playing (the tune), your camera. The
-  // CPU figures read the bar's /proc, so here they show "-".
+  // ---- The Screensaver page: the renderer's own (src/saver_page.rs, src/scenes.rs) --------
+  // On the About page, or the button under the bar. Numbered as the page's saver_hit(): 1 back,
+  // 2 off or on, 3 the colours, 10 + n a screensaver. Omarchy's needs Omarchy, so it isn't here.
 
-  const testScreen = {
-    running: false,
-    usingMic: false,
-    usingCamera: false,
-    start() {
+  const SAVERS = ['Plasma', 'Ribbons', 'Starfield', 'Fire'];
+  const saver = {
+    open: false, playing: false, fromAbout: false,
+    on: false, art: 0, colours: 0,
+    pressed: 0, touched: 0, started: 0,
+    show(fromAbout) {
       if (!rust) return;
-      rust.test_start();
-      this.running = true;
-      say('<b>test screen</b>: tap the left end for the next scene, the stats for the buffer count, anywhere else (or fn) to go back to About');
+      if (intro.running) stopIntro();
+      closeAbout();
+      Object.assign(state, { row: null, extras: false, pressed: null });
+      Object.assign(this, { open: true, playing: false, fromAbout, pressed: 0, touched: 0 });
+      if (narrow) panTarget = W - view;
+      say('<b>Screensaver</b>: tap one to play it, and touch the bar to come back. Off or On is whether it starts with your desktop\'s screensaver. fn or back to leave.');
     },
-    stop() {
-      if (!this.running) return;
-      this.running = false;
-      rust?.test_stop();
-      this.letGo();
+    leave() {
+      this.open = false;
+      this.playing = false;
+      panTarget = 0;
     },
-    /** Stops the mic or camera if only the test screen had started them. */
-    letGo(wants = 0) {
-      if (this.usingMic && !(wants & 1)) {
-        if (!state.lit.mic) mic.stop();
-        this.usingMic = false;
-      }
-      if (this.usingCamera && !(wants & 4)) {
-        if (!state.lit.camera) camera.stop();
-        this.usingCamera = false;
+    play() {
+      rust.saver_start(this.art, this.colours);
+      this.playing = true;
+      this.started = performance.now();
+      say(`<b>${SAVERS[this.art]}</b>: touch the bar (or press fn) to come back`);
+    },
+    /** A touch or fn while it plays: back on its page. */
+    end() {
+      this.playing = false;
+      say('<b>Screensaver</b>: on the bar, too, a touch or fn ends it, and presses nothing.');
+    },
+    act(button) {
+      if (button === 1) {
+        this.leave();
+        if (this.fromAbout) openAbout();
+      } else if (button === 2) {
+        this.on = !this.on;
+        say(this.on
+          ? '<b>On</b>: on the laptop, it now starts and ends with your desktop\'s screensaver'
+          : '<b>Off</b>: it only plays when you tap one');
+      } else if (button === 3) {
+        this.colours = (this.colours + 1) % rust.saver_colour_sets();
+        say('<b>Colours</b>: tap a screensaver to see it in these');
+      } else {
+        this.art = button - 10;
+        this.play();
       }
     },
-    tap(x) {
-      const zone = rust.test_zone(Math.max(0, Math.round(x)));
-      if (zone === 0) rust.test_next_scene();
-      else if (zone === 1) rust.test_next_buffering();
-      else {
-        // Back to the About page it was started from.
-        this.stop();
-        openAbout();
-      }
-    },
-    draw(dt) {
-      const wants = rust.test_wants();
-      this.letGo(wants);
-      if (wants & 1 && !mic.ready && !mic.starting) {
-        this.usingMic = true;
-        mic.start().catch(() => say('<b>mic scene</b>: the browser didn\'t allow the mic'));
-      }
-      if (wants & 2 && !music.playing) {
-        // Nothing playing: silence (tap play first for something to see).
-        new Float32Array(rust.memory.buffer, rust.audio_buffer(1), 2048).fill(0);
-        rust.audio_update(1, dt);
-      }
-      if (wants & 4) {
-        if (!camera.ready && !camera.starting) {
-          this.usingCamera = true;
-          camera.start().catch(() => say('<b>camera scene</b>: the browser didn\'t allow the camera'));
-        } else if (camera.ready) {
-          camera.feedTest(rust.test_camera_size());
-        }
-      }
-      const pointer = rust.test_frame();
+    draw() {
+      const pointer = this.playing
+        ? rust.saver_frame(Math.round(performance.now() - this.started))
+        : rust.saver_page(this.on ? 1 : 0, this.art, this.colours, this.pressed);
       if (pointer) ctx.putImageData(rustPixels(pointer), 0, 0);
-      rust.test_tick();
     },
   };
+  document.getElementById('open-saver').addEventListener('click', () => saver.show(false));
+  document.getElementById('try-saver')?.addEventListener('click', () => {
+    saver.show(false);
+    if (saver.open) saver.play();
+    display.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
 
   // ---- The startup animation: the renderer's own (src/intro.rs), over the row ---------------
 
@@ -1056,6 +1053,7 @@
   }
 
   function playIntro() {
+    if (saver.open) saver.leave();
     state.extras = false;
     intro.running = true;
     intro.start = performance.now();
@@ -1164,11 +1162,11 @@
       mic.update(dt);
       music.update(dt);
       camera.update();
-      if (testScreen.running) testScreen.draw(dt);
+      if (saver.open) saver.draw();
       else if (about.open) drawAbout();
       else drawBar();
-      if (testScreen.running || about.open) {
-        // The test screen or the About page owns the bar.
+      if (saver.open || about.open) {
+        // The page owns the bar.
       } else if (intro.frozen !== undefined) {
         drawIntro(intro.frozen);
       } else if (intro.running) {
@@ -1387,9 +1385,11 @@
   if (params.get('row') === 'extras') state.extras = true;
   if (ROWS[params.get('row')]) state.row = params.get('row');
   if (params.get('row') === 'function') state.fnDown = true;
+  const opensSaver = params.get('row') === 'screensaver';
   setTheme(params.get('theme') || 'default');
   // The menu's button under the bar, and "Try it" on each picture of a row.
   document.getElementById('open-menu').addEventListener('click', () => openRow('menu'));
+  // (?row=screensaver opens its page.)
   for (const image of document.querySelectorAll('#examples img')) {
     const name = image.getAttribute('src').match(/([\w-]+)\.png$/)[1].replace('-', '/');
     if (!ROWS[name]) continue;
@@ -1405,7 +1405,7 @@
   // "See it on the bar": back up to the bar, showing the buttons.
   for (const button of document.querySelectorAll('.try-it')) {
     button.addEventListener('click', () => {
-      if (testScreen.running) testScreen.stop();
+      if (saver.open) saver.leave();
       state.extras = true;
       state.row = null;
       display.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1434,6 +1434,7 @@
       rust.start();
       DURATION = rust.intro_ms() / 1000;
       startMeters();
+      if (opensSaver) saver.show(false);
     })
     .catch(fallBack);
 

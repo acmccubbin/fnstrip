@@ -98,7 +98,7 @@ pub fn render(config: &Config, faces: Vec<Vec<Option<Face>>>) -> Result<Vec<u8>,
             .with_back(subrow);
         let faces = match layer {
             Layer::Extras => faces.next().unwrap_or_default(),
-            Layer::Controls | Layer::Function => Vec::new(),
+            Layer::Controls | Layer::Function | Layer::Locked => Vec::new(),
         };
         let custom: Vec<u8> = (0..)
             .zip(&faces)

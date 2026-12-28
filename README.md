@@ -20,7 +20,8 @@ models: MacBookPro13,2, MacBookPro13,3, MacBookPro14,2 and MacBookPro14,3.
 **Status: beta.** Developed on a 15" 2016 MacBookPro13,3 running T1Bridge v0.1.12, and
 [reported working](https://github.com/acmccubbin/fnstrip/issues/1) on a 13" one (A1706) with
 Linux Mint. [Reports](https://github.com/acmccubbin/fnstrip/issues/new/choose) from other models
-are welcome.
+are welcome. No particular desktop is needed; [COMPATIBILITY.md](COMPATIBILITY.md) says what depends on yours, and
+where it's been tried.
 
 On a T2 Intel Mac or an Apple Silicon MacBook Pro with a Touch Bar? Those work differently:
 see [tiny-dfr](https://github.com/AsahiLinux/tiny-dfr) from the Asahi Linux project.
@@ -42,9 +43,14 @@ see [tiny-dfr](https://github.com/AsahiLinux/tiny-dfr) from the Asahi Linux proj
 - **About page:** hold Esc for 3 seconds, on any row (it fills up from the bottom as you hold). It shows the version, and
   whether your config has a mistake or has changed since fnstrip started, and has the tools:
   **Restart** (reads the config again, and runs a newly installed fnstrip; with the startup
-  animation, if it's on) and the test screen (animations with frame-rate stats). Tap the logo or the text for the project's page in your browser. When
+  animation, if it's on) and **Screensaver** (below). Tap the logo or the text for the project's page in your browser. When
   you save a changed config, it opens by itself to say so, with Restart ready to apply it.
   `fnstrip --restart` restarts it from a terminal.
+- **Follows your screen:** the bar locks when the screen does, goes dark when it does, and touching it counts as using
+  the computer. By itself on Hyprland (such as Omarchy); in part, or with a setting, on
+  [other desktops](COMPATIBILITY.md).
+- **Screensavers:** plasma, ribbons, a starfield or fire across the whole bar, or the text and effects of Omarchy's own.
+  Off until you turn it on. See [A screensaver for the bar](#a-screensaver-for-the-bar).
 
 ## Requirements
 
@@ -73,7 +79,7 @@ Then run it in a terminal:
 ./fnstrip            # or ./target/release/fnstrip
 ```
 
-Run by hand, fnstrip doesn't draw anything: it checks your setup and lists what works and what's
+The first time you run it by hand, fnstrip doesn't draw anything: it checks your setup and lists what works and what's
 missing, with paths (your home directory as `~`, so you can share the output without your
 user name). Then it offers, asking before each, to:
 
@@ -84,8 +90,11 @@ user name). Then it offers, asking before each, to:
 
 It never replaces a file of yours (except the installed `fnstrip`, when you say so), and never
 uses `sudo`: packages and kernel modules it can't find are printed as commands for you to run,
-for Arch, Debian/Ubuntu and Fedora. Run `fnstrip` again any time to check; `fnstrip --check`
-gives the same report without questions, and exits 1 if something's wrong.
+for Arch, Debian/Ubuntu and Fedora.
+
+Once it's set up, plain `fnstrip` only says whether the bar is running, and lists the main commands.
+`fnstrip --setup` goes through the setup again; `fnstrip --check` gives the same report without
+questions, and exits 1 if something's wrong.
 
 Next: [make it yours](#make-it-yours). To do these steps yourself, see [Install by hand](#install-by-hand).
 
@@ -190,6 +199,42 @@ Bar needed. `fnstrip --check config.toml` lists its mistakes by line.
 
 Temperatures show in °C; `temperature_unit = "f"` shows °F.
 
+While the screen is locked, so is the bar: a padlock, the time and the battery, with only Esc, the sliders
+and (with Fn held) F1 to F12 working. This needs no setting on Hyprland. Elsewhere, lock the screen once and look: if
+there's no padlock, set `locked_status` to a command that exits 0 while it's locked, such as
+`"pidof -q swaylock"`. `locked_clock` sets the clock's format.
+
+The bar goes dark with the screen, and touching it counts as using the computer, so the screen doesn't turn off under
+your finger (by itself on Hyprland only). `dark_with_screen` and `touch_activity` change that. [COMPATIBILITY.md](COMPATIBILITY.md) has what to expect on which desktop, and
+what to do if yours is different.
+
+### A screensaver for the bar
+
+Hold Esc for 3 seconds and tap **Screensaver**. Tap one to play it over the whole bar, and touch the bar (or press Fn) to come
+back. This works on every desktop. **Colours** steps through the sets of colours, for the next one you play, and **Off** / **On** is whether it starts by itself, along
+with your desktop's screensaver. It's off to begin with.
+
+- Starting by itself works on Hyprland with a screensaver such as Omarchy's. Elsewhere, set `screensaver_status` to a
+  command that says when yours runs. The page says so if fnstrip can't tell.
+- The **Omarchy** button is there if Omarchy's text and its effects program (`ttfx`) are.
+- What you choose on the bar is kept in `~/.local/state/fnstrip/screensaver`; fnstrip never writes to your config. It
+  counts until you change the screensaver settings in the config, and then those do. `fnstrip --check` says which it is.
+- The config can do a little more: `screensaver = "plasma:2"` is twice as fast, `screensaver_colors` takes colours of your
+  own, and `screensaver_effects` picks Omarchy's effects.
+- A button of yours can open the page: `opens = "screensaver"`.
+
+**What does it cost?** `fnstrip --measure` plays your screensaver on the bar for 10 seconds, and shows how much CPU it takes next to the bar as it
+is, how many pictures a second get through, and the longest it stood still. To compare some while you tune, name them as in the
+config, and say for how many seconds each:
+
+```sh
+fnstrip --measure 20 plasma "plasma:4 ocean" "rain:3"
+fnstrip --measure all
+```
+
+It changes no settings, and only the bar shows it, not your screen. Leave the bar alone meanwhile. With nothing else going on the numbers vary by a few percent
+from run to run, so measure longer if two are close. The first line, the bar as it is, is also a way to see what a row of yours costs: show it, then measure.
+
 Themes: `theme = "pastel"`, `"mono"` or `"rainbow"` (or the default) colours the whole bar,
 meters and spectra included, and a `[colors]` section changes any single colour on top, as
 `"#rrggbb"`. The [project page](https://www.mccubbin.info/fnstrip/#themes) shows them all.
@@ -198,6 +243,11 @@ Button commands run with `sh -c` as you, so treat this file like a shell script:
 edit it can run commands as you. (`--check` and `--preview` don't run the `source_command` of a
 config file you name, only of your own.) Read any config you didn't write (the
 example rows included) before you use it.
+
+## If something's off
+
+Run `fnstrip --check`, then see [TROUBLESHOOTING.md](TROUBLESHOOTING.md): a dark or frozen bar, Fn or a
+button that does nothing, and what's T1Bridge's rather than fnstrip's.
 
 ## If fnstrip stops
 
@@ -210,7 +260,7 @@ itself:
   service after 10 seconds, also up to 3 times in half an hour, and a notification says so.
   This needs the provider from `contrib/desktop-provider`, at the version in this release:
   `fnstrip --check` says if yours is older. With another provider, you restart it yourself.
-- `fnstrip` in a terminal says when it's set but not running, and offers the restart.
+- `fnstrip` in a terminal says when it's set up but not running, and `fnstrip --setup` offers the restart.
 
 By hand: `systemctl --user restart t1-touchbar.service`. Why it stopped is in
 `journalctl --user -u t1-touchbar.service -b`.
@@ -260,7 +310,7 @@ systemctl --user restart t1-touchbar.service
   journal, one line each, with the fix.
 - **What it runs and reads:** fnstrip is an ordinary user process (no root, no setuid). Besides
   your config's commands, it starts only `busctl` (is media playing? and setting the
-  brightness, through logind), `pw-record` (the mic
+  brightness, through logind; is the screen locked?), `pw-record` (the mic
   spectrum while the mic button is lit; the speakers' spectrum while media plays and the
   controls row shows), `ffmpeg` (the camera, while its button is lit),
   `brightnessctl` (only if logind can't set the brightness),
@@ -271,8 +321,7 @@ systemctl --user restart t1-touchbar.service
 - **Full frames:** normal bar updates are always sent as whole frames, at most 40 a second.
   On the tested machine, partial updates of every shape tried made the panel stop answering
   for about a second on a few percent of frames (`appletbdrm ... Failed to read response
-  (-110)`), which froze touch input too. Whole frames never did. The test screen still sends
-  partial updates, so it can show this.
+  (-110)`), which froze touch input too. Whole frames never did.
 - **Debugging:** while `$XDG_RUNTIME_DIR/fnstrip-record` exists, fnstrip logs events and saves
   every frame to `~/.cache/fnstrip-record` (several MB a second). `tools/record_video.py`
   makes a video from that, with touches drawn on.

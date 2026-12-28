@@ -5,7 +5,7 @@
 //! slider fills, and how the live faces (meters, spectra, the camera picture) are coloured:
 //! as they are, in grey, or in the button's own hue. Pastel and rainbow give every button
 //! its own hue along the bar; all plates are plain colours, no textures. The Touch ID
-//! prompt, the test screen and the startup animation keep their own colours.
+//! prompt, the screensavers and the startup animation keep their own colours.
 
 use crate::framebuffer::Rgb;
 
@@ -163,6 +163,24 @@ impl Theme {
         }
     }
 
+    /// Its colours as red, green, blue, to go round and round (the bar's screensaver): of the
+    /// buttons along the bar, if each has its own, or else of what's on.
+    pub(crate) fn round(&self) -> Vec<[u8; 3]> {
+        const BUTTONS: u32 = 6;
+        let colours: Vec<Rgb> = match self.hues {
+            Hues::Plain | Hues::Grey => {
+                vec![self.background, self.lit, self.lit_pressed, self.fill]
+            }
+            Hues::Pastel | Hues::Rainbow => (0..BUTTONS)
+                .map(|button| self.plate_colour(self.pressed, button * 100, BUTTONS * 100))
+                .collect(),
+        };
+        colours
+            .into_iter()
+            .map(|colour| [colour.red, colour.green, colour.blue])
+            .collect()
+    }
+
     /// How the live face of the plate starting at `plate_x` is coloured.
     #[must_use]
     pub fn face_tint(&self, plate_x: u32, width: u32) -> FaceTint {
@@ -224,7 +242,7 @@ fn rainbow_hue(plate_x: u32, width: u32) -> f32 {
     f32_from(plate_x) / f32_from(width.max(1)) * 300.0
 }
 
-fn parse_hex(value: &str) -> Option<Rgb> {
+pub(crate) fn parse_hex(value: &str) -> Option<Rgb> {
     let digits = value.strip_prefix('#')?;
     if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
@@ -346,5 +364,14 @@ mod tests {
         let red = FaceTint::Hue(0.0, 1.0).apply(cpu_blue);
         assert!(red[2] > red[1] && red[2] > red[0]);
         assert_eq!(red[2], cpu_blue[0]); // the brightest channel keeps its value
+    }
+
+    #[test]
+    fn goes_round_its_colours() {
+        assert_eq!(Theme::DEFAULT.round()[1], [32, 128, 64]);
+        for name in Theme::NAMES {
+            let round = Theme::named(name).unwrap().round();
+            assert!(round.iter().any(|colour| *colour != round[0]), "{name}");
+        }
     }
 }
