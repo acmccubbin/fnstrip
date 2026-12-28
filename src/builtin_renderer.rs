@@ -31,6 +31,7 @@ use crate::desktop_provider::{DesktopAction, DesktopCapabilities, DesktopProvide
 use crate::extras::{Extras, LiveFaces};
 use crate::framebuffer::Xrgb8888Frame;
 use crate::gesture::{DisplayContact, GestureEngine, GestureSettings};
+use crate::input_watch::InputWatch;
 use crate::intro::Intro;
 use crate::lock::{Facts, LockWatch, SleepWatch};
 use crate::locked_bar::{self, Opening, Padlock};
@@ -102,6 +103,9 @@ const FN_DOUBLE_TAP_GAP: Duration = Duration::from_millis(300);
 /// Holding the second press of a double-tap this long shows the menu of rows:
 /// longer than any tap, so a plain double-tap never flashes it.
 const FN_MENU_HOLD: Duration = Duration::from_millis(350);
+/// Fn held by itself this long keeps its row once it's let go (`fn_hold = "stay"`): what someone
+/// who counts to one gets to, at the least.
+const FN_STAY_HOLD: Duration = Duration::from_millis(800);
 /// How to add rows, which the menu links to while there are none.
 const ADD_ROWS_PAGE: &str = "https://www.mccubbin.info/fnstrip/#add-rows";
 /// The About page ignores touches for this long after it opens by itself (the config changed), as a
@@ -892,6 +896,8 @@ struct RendererSession {
     keyboard_set: Option<(Duration, u8)>,
     /// The level the keyboard light gets back once the screen is on.
     keyboard_dark: Option<u8>,
+    /// The current press of Fn, watched for keys.
+    fn_watch: Option<InputWatch>,
     activity: Option<Arc<Activity>>,
     /// The bar's screensaver, whether it's on, and what says when it's time.
     saver: BarSaver,
@@ -1046,6 +1052,7 @@ impl RendererSession {
             lights_set_at: None,
             keyboard_set: None,
             keyboard_dark: None,
+            fn_watch: None,
             activity: None,
             saver: BarSaver::new(saver_choice.look.clone(), dimensions.width()),
             saver_choice,
@@ -1309,6 +1316,14 @@ impl RendererSession {
             ));
         }
         self.note_touches(&frame.contacts);
+        // A press of Fn that ends one of these does nothing else.
+        let fn_used = frame.fn_pressed
+            && !self.input.fn_pressed
+            && (self.saver_shows()
+                || self.intro.is_some()
+                || self.opening.is_some()
+                || self.about.is_some()
+                || self.saver_page.is_some());
         // Either one brings the bar back, whatever the desktop's screensaver does, and presses
         // nothing. Played by hand, it goes back to the page it was tapped on.
         let mut back_to_page = false;
@@ -1367,9 +1382,31 @@ impl RendererSession {
             self.input.wait_for_touch_release = frame.contacts.iter().any(|contact| contact.tip);
             frame.contacts.clear();
         }
+        let was_pressed = self.input.fn_pressed;
+        if was_pressed && !frame.fn_pressed {
+            self.note_other_input(Duration::from_nanos(frame.monotonic_ns));
+        }
         let outcome = self.input.ingest_at(&frame, self.overlay_state, self.now)?;
+        self.input.fn_taps.used |= fn_used;
+        if frame.fn_pressed && !was_pressed && !self.locked {
+            self.fn_watch = InputWatch::start();
+        }
         self.sync_row();
         Ok(outcome)
+    }
+
+    /// Fn is released, at the hardware's time `at`. Used with a key, such as for Page Down, it's
+    /// as if used with the bar: neither a tap nor held by itself.
+    fn note_other_input(&mut self, at: Duration) {
+        let Some(watch) = self.fn_watch.take() else {
+            return;
+        };
+        let held = at.saturating_sub(self.input.fn_taps.pressed_at);
+        let other = watch.other_input(held, held <= FN_TAP_MAX);
+        self.input.fn_taps.touched |= other;
+        if crate::record::active() {
+            crate::record::event(&format!("fn held {held:?}, other input: {other}"));
+        }
     }
 
     /// Tells the desktop of a new touch at once, on a dark bar too: it lights the screen.
@@ -2438,10 +2475,12 @@ impl RendererSession {
         self.dirty = true;
     }
 
-    /// Which row a double-tap shows, and which is the menu: the last (see [`start_rows`]).
+    /// Which row a double-tap shows, which is the menu (the last: see [`start_rows`]), and
+    /// whether holding Fn keeps its row.
     fn set_menu(&mut self, config: &Config) {
         self.input.fn_taps.double_tap = config.double_tap_index();
         self.input.fn_taps.menu = self.rows.len().checked_sub(1);
+        self.input.fn_taps.hold_stays = config.fn_hold_stays;
     }
 
     /// `stock` with the current row's buttons (their layout comes from their icons and
@@ -3162,7 +3201,11 @@ impl InputInterpreter {
         } else if self.fn_taps.row.is_some() {
             Layer::Extras
         } else {
-            Layer::from_fn(self.fn_pressed, false, self.stock.function_row_first())
+            Layer::from_fn(
+                self.fn_pressed || self.fn_taps.stays,
+                false,
+                self.stock.function_row_first(),
+            )
         }
     }
 
@@ -3359,6 +3402,10 @@ impl InputInterpreter {
     fn set_locked(&mut self, locked: bool) {
         self.locked = locked;
         self.cancel_touches();
+        if locked && self.fn_pressed {
+            // Its release goes unseen, so it's as if it came now.
+            self.fn_taps.go_back();
+        }
         self.fn_taps.forget_taps();
     }
 
@@ -3373,8 +3420,10 @@ impl InputInterpreter {
 
 /// Recognises Fn taps, using the hardware's input timestamps: a double-tap shows the extras
 /// row (or the one `double_tap` names), and holding it the menu, which stays.
-/// One tap goes up from a subrow, and leaves any other row.
+/// One tap goes up from a subrow, and leaves any other row. Held for the F-keys, it goes back
+/// to the row it was pressed on, or with `hold_stays`, held by itself, its row stays until a tap.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[allow(clippy::struct_excessive_bools, reason = "independent facts")]
 struct FnTaps {
     pressed_at: Duration,
     touched: bool,
@@ -3383,10 +3432,16 @@ struct FnTaps {
     taps: u8,
     /// Taps chained before the current press: 1 = double-tap.
     taps_before_press: u8,
-    /// The row of extras that shows: it stays after a double-tap until the next Fn press.
+    /// The row of extras that shows: it stays after a double-tap until the next Fn tap.
     row: Option<usize>,
-    /// The row that showed before the latest first tap.
+    /// The row that showed before the latest first tap, or before what [`Self::stays`].
     left: Option<usize>,
+    /// Fn, held by itself and let go, keeps the row it shows (the `fn_hold` setting).
+    hold_stays: bool,
+    /// The row that shows while Fn is held shows without it.
+    stays: bool,
+    /// The current press ended something else, such as the About page.
+    used: bool,
     /// The row that a double-tap shows.
     double_tap: usize,
     /// For each row and subrow, the row it's a subrow of.
@@ -3404,6 +3459,16 @@ impl FnTaps {
         self.tap_released_at = None;
         self.taps = 0;
         self.taps_before_press = 0;
+        if !self.stays {
+            self.left = None;
+        }
+    }
+
+    /// Back to the row that Fn was pressed on, unless another shows by now.
+    fn go_back(&mut self) {
+        if self.row.is_none() && !self.stays {
+            self.row = self.left;
+        }
     }
 
     /// The row that `row` is a subrow of.
@@ -3440,23 +3505,38 @@ impl FnTaps {
                 // Every second tap of a quick series completes a double-tap.
                 if self.taps_before_press % 2 == 1 {
                     self.row = Some(self.double_tap);
-                } else {
+                    self.stays = false;
+                } else if !self.stays {
                     self.left = self.row.take();
                 }
+                self.used = false;
                 self.tap_released_at = None;
                 self.pressed_at = at;
                 self.touched = touching;
             }
             (true, true) => self.touched |= touching,
             (true, false) => {
-                let was_tap = !self.touched && at.saturating_sub(self.pressed_at) <= FN_TAP_MAX;
+                let held = at.saturating_sub(self.pressed_at);
+                let was_tap = !self.touched && held <= FN_TAP_MAX;
                 self.taps = if was_tap {
                     self.taps_before_press.saturating_add(1)
                 } else {
                     0
                 };
-                // One tap in a subrow goes up to its row, and another leaves that.
-                if self.taps == 1 && self.row.is_none() {
+                if !was_tap {
+                    self.stays |= self.hold_stays
+                        && self.row.is_none()
+                        && !self.touched
+                        && !self.used
+                        && held >= FN_STAY_HOLD;
+                    self.go_back();
+                } else if self.stays {
+                    if !self.used {
+                        self.stays = false;
+                        self.go_back();
+                    }
+                } else if self.taps == 1 && self.row.is_none() {
+                    // One tap in a subrow goes up to its row, and another leaves that.
                     self.row = self.left.and_then(|left| self.parent(left));
                 }
                 self.tap_released_at = was_tap.then_some(at);
@@ -4350,15 +4430,18 @@ mod tests {
         // Tap, then press again quickly.
         let quick = [(10, true, false), (100, false, false), (250, true, false)];
         assert_eq!(fn_sequence(&quick), Layer::Extras);
-        // The row stays after the second release; the next Fn press shows the controls
-        // while held, and the F-key row after.
+        // The row stays after the second release. Fn held shows the F-keys, and then the row
+        // again; a tap leaves it.
         let mut released = quick.to_vec();
         released.push((900, false, false));
         assert_eq!(fn_sequence(&released), Layer::Extras);
         released.push((2_000, true, false));
         assert_eq!(fn_sequence(&released), Layer::from_fn(true, false, false));
+        let mut tapped = released.clone();
         released.push((2_500, false, false));
-        assert_eq!(fn_sequence(&released), Layer::from_fn(false, false, false));
+        assert_eq!(fn_sequence(&released), Layer::Extras);
+        tapped.push((2_100, false, false));
+        assert_eq!(fn_sequence(&tapped), Layer::from_fn(false, false, false));
         // Too slow between taps, first press too long, or the first press used the bar.
         assert_eq!(
             fn_sequence(&[(10, true, false), (100, false, false), (600, true, false)]),
@@ -4446,6 +4529,15 @@ mod tests {
 
     /// Sends Fn and a touch (at x) at each time in ms, as the main loop does, then waits.
     fn play(session: &mut RendererSession, events: &[(u64, bool, Option<u32>)]) {
+        assert_eq!(play_keys(session, events), []);
+    }
+
+    /// The same, and which F-keys it pressed.
+    fn play_keys(
+        session: &mut RendererSession,
+        events: &[(u64, bool, Option<u32>)],
+    ) -> Vec<StockAction> {
+        let mut keys = Vec::new();
         for &(ms, down, touch) in events {
             session.now = Duration::from_millis(ms);
             session.advance_menu();
@@ -4454,12 +4546,17 @@ mod tests {
                 .observe_input(raw_input(ms * 1_000_000, down, contacts))
                 .expect("input");
             for action in outcome.actions {
+                if matches!(action, StockAction::Function(_)) {
+                    keys.push(action);
+                    continue;
+                }
                 session
                     .dispatch(action, &inert_connection(), None)
                     .expect("dispatch");
             }
             session.advance_menu();
         }
+        keys
     }
 
     #[test]
@@ -4680,13 +4777,13 @@ mod tests {
         play(&mut session, &[(10_580, false, None)]);
         assert_eq!((row(&session), session.row), (Some(3), 3), "up");
         assert_eq!(session.stock.back_bounds(), None);
-        // Held for F1-F12: leaves, as from any row.
+        // Held for F1-F12: back to the same row.
         session.input.fn_taps.row = Some(4);
         session.sync_row();
         play(&mut session, &[(12_000, true, None)]);
         assert_eq!(session.input.layer(), Layer::Function);
         play(&mut session, &[(14_000, false, None)]);
-        assert_eq!(row(&session), None);
+        assert_eq!((row(&session), session.row), (Some(4), 4));
         // Double-tap: the first row. Held: the menu.
         let tap = |start: u64| {
             [(0, true, None), (80, false, None), (200, true, None)]
@@ -4702,6 +4799,157 @@ mod tests {
         assert_eq!(row(&session), Some(1), "the menu");
         play(&mut session, &[(32_000, false, None)]);
         assert_eq!(row(&session), Some(1), "it stays");
+    }
+
+    #[test]
+    fn fn_goes_back_to_where_it_was_pressed() {
+        // The controls, extras, the menu, a row, a subrow; both ways of `fn_hold`.
+        for stay in [false, true] {
+            for (at, from) in (1_u64..).zip([None, Some(0), Some(1), Some(2), Some(4)]) {
+                let mut session = menu_session();
+                session.input.fn_taps.hold_stays = stay;
+                session.input.fn_taps.row = from;
+                session.sync_row();
+                let shown =
+                    |session: &RendererSession| (session.input.layer(), session.input.fn_taps.row);
+                let before = shown(&session);
+                let at = at * 100_000;
+                // With an F-key, quick or slow: back, and the key's touch presses nothing else.
+                for (start, end) in [(at, 200), (at + 5_000, 2_000)] {
+                    play(&mut session, &[(start, true, None)]);
+                    assert_eq!(session.input.layer(), Layer::Function);
+                    let keys = play_keys(
+                        &mut session,
+                        &[
+                            (start + 50, true, Some(700)),
+                            (start + 100, true, None),
+                            (start + end, false, None),
+                        ],
+                    );
+                    assert_eq!(keys.len(), 1, "{keys:?}");
+                    assert_eq!(shown(&session), before, "{from:?} {stay}");
+                }
+                // By itself: back, or its keys stay.
+                play(&mut session, &[(at + 10_000, true, None)]);
+                play(&mut session, &[(at + 11_000, false, None)]);
+                if !stay {
+                    assert_eq!(shown(&session), before);
+                    continue;
+                }
+                let keys = (Layer::Function, None);
+                assert_eq!(shown(&session), keys);
+                // Through keys pressed with and without Fn, and a hold.
+                let pressed = play_keys(
+                    &mut session,
+                    &[
+                        (at + 12_000, false, Some(700)),
+                        (at + 12_080, false, None),
+                        (at + 13_000, true, None),
+                        (at + 13_050, true, Some(700)),
+                        (at + 13_100, true, None),
+                        (at + 13_200, false, None),
+                        (at + 14_000, true, None),
+                        (at + 15_000, false, None),
+                    ],
+                );
+                assert_eq!(pressed.len(), 2, "{pressed:?}");
+                assert_eq!(shown(&session), keys);
+                // And a lock: they're there again after it.
+                session.set_locked(true);
+                assert_eq!(session.input.layer(), Layer::Locked);
+                play(&mut session, &[(at + 16_000, true, None)]);
+                play(&mut session, &[(at + 16_080, false, None)]);
+                session.set_locked(false);
+                session.opening = None;
+                assert_eq!(shown(&session), keys);
+                // A tap goes back; a double-tap, to its row.
+                play(&mut session, &[(at + 20_000, true, None)]);
+                assert_eq!(session.input.layer(), Layer::Function);
+                play(&mut session, &[(at + 20_080, false, None)]);
+                assert_eq!(shown(&session), before);
+                play(
+                    &mut session,
+                    &[
+                        (at + 30_000, true, None),
+                        (at + 31_000, false, None),
+                        (at + 32_000, true, None),
+                        (at + 32_080, false, None),
+                        (at + 32_200, true, None),
+                        (at + 32_280, false, None),
+                    ],
+                );
+                assert_eq!(shown(&session), (Layer::Extras, Some(0)));
+            }
+        }
+    }
+
+    #[test]
+    fn fn_with_a_key_of_the_keyboard_goes_back_too() {
+        let ms = Duration::from_millis;
+        for (at, from) in (1_u64..).zip([None, Some(0), Some(2), Some(4)]) {
+            let mut session = menu_session();
+            session.input.fn_taps.hold_stays = true;
+            session.input.fn_taps.row = from;
+            session.sync_row();
+            let shown =
+                |session: &RendererSession| (session.input.layer(), session.input.fn_taps.row);
+            let before = shown(&session);
+            let keys = (Layer::Function, None);
+            let mut press = |start: u64, length: u64, key: Option<u64>| {
+                let start = at * 100_000 + start;
+                play(&mut session, &[(start, true, None)]);
+                session.fn_watch = Some(InputWatch::having_seen(key.map(ms)));
+                play(&mut session, &[(start + length, false, None)]);
+                assert!(session.fn_watch.is_none());
+                shown(&session)
+            };
+            // Page Down: held, and quick.
+            assert_eq!(press(1_000, 3_000, Some(400)), before);
+            assert_eq!(press(5_000, 200, Some(80)), before);
+            // By itself, they stay, also through Page Down; a tap goes back.
+            assert_eq!(press(10_000, 1_000, None), keys);
+            assert_eq!(press(12_000, 3_000, Some(400)), keys);
+            assert_eq!(press(16_000, 200, Some(80)), keys);
+            assert_eq!(press(17_000, 80, None), before);
+        }
+    }
+
+    #[test]
+    fn a_short_hold_or_one_that_did_something_else_keeps_nothing() {
+        let mut session = menu_session();
+        session.input.fn_taps.hold_stays = true;
+        session.input.fn_taps.row = Some(2);
+        session.sync_row();
+        play(&mut session, &[(1_000, true, None), (1_799, false, None)]);
+        assert_eq!(
+            session.input.fn_taps.row,
+            Some(2),
+            "between a tap and a hold"
+        );
+        // Fn closes the About page, however long it's held.
+        session.open_about();
+        play(&mut session, &[(5_000, true, None), (7_000, false, None)]);
+        assert!(session.about.is_none());
+        assert_eq!(session.input.fn_taps.row, Some(2));
+        // Locked with Fn down: the row is there again after it.
+        play(&mut session, &[(10_000, true, None)]);
+        session.set_locked(true);
+        play(&mut session, &[(12_000, false, None)]);
+        session.set_locked(false);
+        assert_eq!(session.input.fn_taps.row, Some(2));
+        // The held double-tap is still the menu.
+        play(
+            &mut session,
+            &[
+                (20_000, true, None),
+                (20_080, false, None),
+                (20_200, true, None),
+                (21_500, true, None),
+                (22_000, false, None),
+            ],
+        );
+        assert_eq!(session.input.fn_taps.row, Some(1));
+        assert_eq!(session.input.layer(), Layer::Extras);
     }
 
     #[test]

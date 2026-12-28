@@ -1,13 +1,14 @@
 # What works on which desktop
 
 Most of fnstrip only needs [T1Bridge](https://github.com/standardagents/t1bridge) and Linux: the bar, your buttons
-and rows, the meters, the brightness and keyboard light sliders, themes. Four things also depend on your desktop,
-because each has its own way to lock, to turn the screen off, to notice that you're there and to run a screensaver:
+and rows, the meters, the brightness and keyboard light sliders, themes. Five things also depend on your desktop,
+because each has its own way to lock, to turn the screen off, to notice that you're there, to run a screensaver and to say that a key was pressed:
 
 1. [The bar locks with the screen](#1-the-bar-locks-with-the-screen)
 2. [The bar goes dark with the screen](#2-the-bar-goes-dark-with-the-screen)
 3. [Touching the bar counts as using the computer](#3-touching-the-bar-counts-as-using-the-computer)
 4. [The bar has a screensaver too](#4-the-bar-has-a-screensaver-too), if you turn it on
+5. [The F-keys stay after Fn by itself](#5-the-f-keys-stay-after-fn-by-itself), and not after Fn with a key
 
 **None of them is needed for the rest.** Where fnstrip can't tell, it leaves that part out and the bar works as it did
 before 0.7. Each has a setting to turn it off, or to tell fnstrip how your desktop does it. To see what it found on yours:
@@ -37,7 +38,7 @@ Mint, but with a version from before these.
 ## 1. The bar locks with the screen
 
 **What you should see.** Lock the screen, and within about a second the bar shows a padlock, the time and the battery. Esc,
-brightness, the keyboard light and volume still work, and F1 to F12 with Fn held. Your buttons, rows, the media buttons and the About page
+brightness, the keyboard light and volume still work, and F1 to F12 with Fn held if there's no Touch ID prompt (on Omarchy there is one while the screen is on). Your buttons, rows, the media buttons and the About page
 don't: tapping where they were shakes the padlock. A Touch ID prompt takes the end by the sensor, where the volume is.
 Unlock, and the padlock springs open and your row comes back.
 
@@ -135,6 +136,22 @@ Many desktops, GNOME among them, only turn the screen off and have no screensave
 
 **Not the one your config names?** What was last chosen on the bar counts, until you change the screensaver settings in the config.
 `fnstrip --check` says which it is. To forget the bar's: `rm ~/.local/state/fnstrip/screensaver`, and restart the bar.
+
+## 5. The F-keys stay after Fn by itself
+
+**What you should see.** Hold Fn for a second, let go, and Esc and F1 to F12 stay until you tap Fn. Hold Fn and press a key,
+such as &darr; for Page Down, as long and as often as you like: let go, and you're back on the row you were on.
+
+**How it knows.** T1Bridge tells fnstrip about Fn and touches, not about the keyboard. So while Fn is down, and only then,
+fnstrip asks the desktop to say when there's input, as idle timers do (Wayland's `ext-idle-notify-v1`). It hears that there
+was some, not which key, or whether it was a key: moving the pointer counts too.
+
+**Where.** Hyprland 0.57 offers it. Other desktops with that protocol should work, but nobody has tried. Without it, everything
+is the same but one thing: the F-keys also stay after Fn held for a key.
+
+**To test it.** Double-tap Fn for your extras, then hold Fn and press &darr; for more than a second. You should be back on your extras.
+
+**If it isn't right,** `fn_hold = "back"` in `config.toml` turns the staying off.
 
 ## Tell us how it goes
 

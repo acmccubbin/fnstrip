@@ -1,0 +1,7 @@
+# What was new in fnstrip 0.8.1: fn_hold, and on and off in other words. Never edit: see ../README.md.
+fn_hold = "back"
+startup_animation = no
+dark_with_screen = 0
+locked_status = "On"
+touch_activity = "FALSE"
+locked_clock = 'yes'

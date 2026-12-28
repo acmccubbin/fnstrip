@@ -66,6 +66,8 @@ pub mod extras;
 pub mod framebuffer;
 pub mod gesture;
 #[cfg(not(target_arch = "wasm32"))]
+mod input_watch;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod instance;
 pub mod intro;
 #[cfg(not(target_arch = "wasm32"))]

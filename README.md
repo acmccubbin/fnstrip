@@ -32,8 +32,9 @@ see [tiny-dfr](https://github.com/AsahiLinux/tiny-dfr) from the Asahi Linux proj
   show the current level and follow your finger, and media buttons. Tap the speaker icon to
   mute, or the keyboard icon to turn the backlight off (and back on to its level). Volume and
   media need a desktop provider (below).
-- **F-keys:** Esc and F1-F12 while Fn is held (or swap the rows with `default_row`).
-- **Extras row:** double-tap Fn; it stays until the next Fn press. Esc, your own toggle
+- **F-keys:** Esc and F1-F12 while Fn is held (or swap the rows with `default_row`). Hold it by itself for a
+  second, and they stay until you tap Fn.
+- **Extras row:** double-tap Fn; it stays until you tap Fn. Esc, your own toggle
   buttons, and live CPU, memory, disk and network graphs, CPU temperature, fan speeds
   and a battery gauge (with a bolt while on power, and the time to empty or full). A lit mic button shows a spectrum,
   a lit camera button its picture, and a lit VPN button its traffic. Custom buttons show your
@@ -156,8 +157,12 @@ rm -r ~/.config/fnstrip && mv ~/fnstrip-backup ~/.config/fnstrip
   until you tap one, or press Fn. With no rows yet, it says how to add some.
 - **Double-tap Fn quickly** for your extras row, the buttons in `config.toml`. Prefer another row there? Put its
   name in `config.toml`, such as `double_tap = "music"`. The extras row then takes its place in the menu.
-- **Press Fn once** to go back: from a row inside another to the one above, and from any other to the controls.
+- **Tap Fn once** to go back: from a row inside another to the one above, and from any other to the controls.
   Esc never does that: it's a real key, and goes to the app you're using, whichever row shows. Apps ignore Fn, so it's safe to press.
+- **Hold Fn** and press an F-key, or a key such as &darr; for Page Down, on any row: let go, and you're back on that row.
+- **Hold Fn by itself** for a second and let go: the F-keys stay, to press with one hand, until you tap Fn. Rather not? Put
+  `fn_hold = "back"` in `config.toml`. (To tell the two apart, fnstrip asks your desktop whether there was any input,
+  never which key; moving the pointer counts too. Tried on Hyprland; see [COMPATIBILITY.md](COMPATIBILITY.md#5-the-f-keys-stay-after-fn-by-itself).)
 - **Any button can open a row:** `opens = "music"` shows `rows/02-music.toml`.
 - **A row can have rows of its own,** in a folder with its name: `opens = "music/radio"` shows
   `rows/music/01-radio.toml`. The back button beside Esc goes back up too.
@@ -200,7 +205,7 @@ Bar needed. `fnstrip --check config.toml` lists its mistakes by line.
 Temperatures show in °C; `temperature_unit = "f"` shows °F.
 
 While the screen is locked, so is the bar: a padlock, the time and the battery, with only Esc, the sliders
-and (with Fn held) F1 to F12 working. This needs no setting on Hyprland. Elsewhere, lock the screen once and look: if
+and (with Fn held, and no Touch ID prompt on the bar) F1 to F12 working. This needs no setting on Hyprland. Elsewhere, lock the screen once and look: if
 there's no padlock, set `locked_status` to a command that exits 0 while it's locked, such as
 `"pidof -q swaylock"`. `locked_clock` sets the clock's format.
 

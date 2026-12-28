@@ -3,12 +3,40 @@
 What changed in each release of fnstrip. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/): while fnstrip is 0.x, a new minor version (0.2.0)
-may add settings, and a patch version (0.1.1) only fixes things.
+brings new features, and a patch version (0.1.1) has fixes and small additions.
 
 **Your config:** existing `config.toml` files keep working across releases. Settings are only
 ever added; if one is ever renamed, the old name keeps working for a while, and the release
-notes here say so. New features come with new settings, which do nothing until you use them. The tests
+notes here say so. New features come with new settings, which do nothing until you use them, or else the notes say how
+to turn them off. The tests
 load the configs of past releases, to keep it that way.
+
+## [0.8.1] - 2026-12-28
+
+Fn remembers where you were, and the F-keys can stay. This one changes how Fn works without a change to your config:
+`fn_hold = "back"` turns the staying off.
+
+### Added
+
+- **F-keys that stay:** hold Fn by itself for a second and let go, and Esc and F1 to F12 stay, to press with one hand.
+  Tap Fn to go back to where you were. If you'd rather they never stay, put `fn_hold = "back"` in `config.toml`, above
+  the first `[[extras]]`.
+- **fnstrip can tell when Fn was used with a key,** such as for Page Down, so the F-keys don't stay after that. It asks your
+  desktop whether there was any input while Fn was down: only that, never which key. Tried on Hyprland. On a desktop
+  that can't say, they stay after a long Page Down too; `fnstrip --check` says which yours is.
+
+### Changed
+
+- **Fn goes back to where you were.** Hold it for an F-key on your extras or any other row, and you're back on that row
+  when you let go. It used to leave you on the controls. A tap of Fn leaves a row, as before; a slow press, or Fn with a key, no longer does.
+- **On and off in your own words:** wherever a setting takes "on" or "off", so do true/false, yes/no and 1/0, in upper or lower
+  case, with or without quotes. For `locked_status` and `touch_activity`, on means "auto"; for `fn_hold`, on is "stay" and off is
+  "back". `locked_status = "true"` used to run a program called `true`, which left the bar locked for good.
+
+### Fixed
+
+- The docs said that F1 to F12 always work on a locked bar with Fn held. They don't while it shows a Touch ID prompt, which
+  Omarchy's lock screen does whenever the screen is on.
 
 ## [0.8.0] - 2026-12-28
 
@@ -372,7 +400,8 @@ every 30 seconds. The `net` meter never counts the T1's own link to the Mac.
 - fnstrip carries a modified copy of T1Bridge's renderer, so T1Bridge fixes to it need merging
   by hand.
 
-[Unreleased]: https://github.com/acmccubbin/fnstrip/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/acmccubbin/fnstrip/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/acmccubbin/fnstrip/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/acmccubbin/fnstrip/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/acmccubbin/fnstrip/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/acmccubbin/fnstrip/compare/v0.5.0...v0.6.0

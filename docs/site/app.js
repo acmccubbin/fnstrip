@@ -156,9 +156,10 @@
     extras: false,
     row: null, // the example row on the bar, such as 'music' or 'music/radio'
     fnDown: false,
+    fnStays: false, // the F-keys stay without it
     pressed: null,
   };
-  const layout = () => (state.row ? ROWS[state.row] : state.extras ? EXTRAS : state.fnDown ? FUNCTION : CONTROLS);
+  const layout = () => (state.row ? ROWS[state.row] : state.extras ? EXTRAS : state.fnDown || state.fnStays ? FUNCTION : CONTROLS);
 
   // ---- Canvas -----------------------------------------------------------------------------
 
@@ -683,6 +684,7 @@
   }
 
   display.addEventListener('pointerdown', (event) => {
+    fnTouched = true;
     pointers.set(event.pointerId, event.clientX);
     if (pointers.size >= 2) {
       state.pressed = null;
@@ -811,7 +813,7 @@
     if (intro.running) stopIntro();
     if (saver.open) saver.leave();
     if (about.open) closeAbout();
-    Object.assign(state, { row: name, extras: false, pressed: null });
+    Object.assign(state, { row: name, extras: false, pressed: null, fnStays: false });
     panTarget = 0;
     say(name === 'menu'
       ? '<b>the menu</b>: a button for each row you have, and <b>About</b> at the right end; tap one'
@@ -881,7 +883,10 @@
   let lastTap = -Infinity;
   let before = 0; // taps chained before the current press
   let chainOver = false; // the current press already did its thing
+  let fnTouched = false; // the bar was touched during it
+  let left = null; // where it was pressed: goes back there, but for a tap
   const FN_MENU_HOLD = 350;
+  const FN_STAY_HOLD = 800;
   let menuTimer;
 
   function fnPress() {
@@ -902,20 +907,15 @@
     }
     before = now - lastTap <= FN_DOUBLE_TAP_GAP ? taps : 0;
     chainOver = false;
-    if (state.row?.includes('/')) {
-      // In a row inside another, Fn goes back up.
-      openRow(state.row.split('/')[0]);
-      chainOver = true;
-      before = 0;
-      fnDownAt = now;
-      return;
-    }
+    fnTouched = false;
+    if (before === 1) state.fnStays = false;
+    else if (!state.fnStays) left = { row: state.row, extras: state.extras };
     state.row = null;
     // Held, a double-tap opens the menu.
     if (before === 1) menuTimer = setTimeout(() => { chainOver = true; openRow('menu'); }, FN_MENU_HOLD);
     const wasExtras = state.extras;
     state.extras = before === 1;
-    if (state.extras && !wasExtras) say('<b>extras row</b>: it stays until the next Fn press. Double-tap and hold for the menu');
+    if (state.extras && !wasExtras) say('<b>extras row</b>: it stays until you tap fn. Double-tap and hold for the menu');
     fnDownAt = now;
   }
 
@@ -925,7 +925,18 @@
     const now = performance.now();
     state.fnDown = false;
     fnKey.classList.remove('down');
-    const wasTap = !chainOver && now - fnDownAt <= FN_TAP_MAX;
+    const wasTap = !chainOver && !fnTouched && now - fnDownAt <= FN_TAP_MAX;
+    if (!chainOver && before !== 1 && left) {
+      // Held by itself, the F-keys stay until a tap. Held for one: back to the same row. A tap
+      // goes up from a row inside another.
+      if (state.fnStays) {
+        if (wasTap) Object.assign(state, left, { fnStays: false });
+      } else if (!wasTap && !fnTouched && now - fnDownAt >= FN_STAY_HOLD) {
+        state.fnStays = true;
+        say('<b>the F-keys stay</b> until you tap fn, to press with one hand');
+      } else if (!wasTap) Object.assign(state, left);
+      else if (before === 0 && left.row?.includes('/')) openRow(left.row.split('/')[0]);
+    }
     taps = wasTap ? before + 1 : 0;
     lastTap = wasTap ? now : -Infinity;
     before = 0;
@@ -949,6 +960,8 @@
   });
   const typing = (event) => event.target.closest?.('input, textarea, [contenteditable]');
   window.addEventListener('keydown', (event) => {
+    // Any other key: Fn isn't held by itself.
+    if (state.fnDown && event.key !== 'f' && event.key !== 'F' && event.target !== fnKey) fnTouched = true;
     if (typing(event) || event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === 'f' || event.key === 'F') {
       if (!event.repeat) fnPress();
@@ -1389,6 +1402,7 @@
     button.addEventListener('click', () => {
       if (saver.open) saver.leave();
       state.extras = true;
+      state.fnStays = false;
       state.row = null;
       display.scrollIntoView({ behavior: 'smooth', block: 'center' });
       say('<b>your colours</b> on the buttons and meters; press fn for the controls');

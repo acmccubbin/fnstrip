@@ -3,8 +3,8 @@
 # into the binary, and used when you have no config of your own.
 #
 # Format: a subset of TOML. Values are quoted strings: "basic" (escapes \" \\ \n \t) or
-# 'literal' (no escapes, handy for shell commands with double quotes); the on/off settings
-# also take true/false.
+# 'literal' (no escapes, handy for shell commands with double quotes); for "on" and "off" you
+# can also write true/false, yes/no or 1/0, with or without the quotes.
 #
 # Mistakes cost only their own line: each is logged with its line number to
 # `journalctl --user -u t1-touchbar.service` and skipped (a bad value keeps that setting's
@@ -20,6 +20,13 @@
 #               what a quick double-tap of Fn shows (see "More rows" below). The menu, which a
 #               held double-tap shows, has all the others. Also above the first [[extras]].
 #
+# fn_hold = "stay" (default: hold Fn by itself for a second, and the F-keys stay when you let go, to press
+#               with one hand; tap Fn to go back to the row you were on) or "back": let go of Fn, and you're
+#               always back on that row. They don't stay if you used Fn with something: the bar, or a key,
+#               such as for Page Down. fnstrip asks your desktop whether there was any input (not which),
+#               so moving the pointer counts too. Tried on Hyprland; if yours can't say, only the bar
+#               counts. `fnstrip --check` tells. Also above the first [[extras]].
+#
 # startup_animation = "on" (default: a light show with the fnstrip logo when the renderer
 #               starts; a touch or Fn skips it) or "off". Also above the first [[extras]].
 #
@@ -34,7 +41,7 @@
 #
 # locked_status = "auto" (default), "off", or a command: how fnstrip knows that the computer is
 #               locked. While it is, the bar shows a padlock, and only Esc, the sliders and (with Fn
-#               held) F1-F12 work: no buttons of yours, rows, media buttons or About page. "auto"
+#               held, and no Touch ID prompt) F1-F12 work: no buttons of yours, rows, media buttons or About page. "auto"
 #               asks Hyprland (0.57 can say; tried on Omarchy), or else logind, which only knows if
 #               your lock screen tells it. To find out, lock the screen: is there a padlock on the
 #               bar? If not, give a command that exits 0 while it's locked and 1 while it isn't,
@@ -119,7 +126,7 @@
 #   [colors]
 #   lit = "#c0392b"
 #
-# [[extras]]: buttons of the extras row (double-tap Fn; it stays until the next Fn press),
+# [[extras]]: buttons of the extras row (double-tap Fn; it stays until you tap Fn),
 # up to 10.
 #   icon    = camera | mic | vpn  (toggles, left after Esc, in this order; each has an on
 #             and an off look; lit, the camera shows its picture, the mic a spectrum and the
@@ -242,14 +249,14 @@
 #
 # More rows: each file in ~/.config/fnstrip/rows/ that ends in .toml is another row of
 # [[extras]] buttons, up to 10 in each. To choose one, double-tap Fn and hold: that shows a menu of
-# them, with About at the right end. A single press of Fn
+# them, with About at the right end. A single tap of Fn
 # leaves. Any name will do but main.toml, up to 10 rows; a number in front (02-radio.toml)
 # only sets the order. `opens = "radio"` on a button shows the row in that file, and
 # `opens = "main"` the one in this file. fnstrip notices files added, changed or removed, and
 # offers a Restart to apply them.
 # Subrows: a folder with a row's name holds rows of its own, up to 10. rows/agents/01-claude.toml goes
 # with rows/agents.toml (or 03-agents.toml), and opens = "agents/claude" shows it. Only buttons open
-# them: they aren't in the menu. One press of Fn (or a tap on the back button) goes back up, and another
+# them: they aren't in the menu. One tap of Fn (or a tap on the back button) goes back up, and another
 # leaves. There are no subrows of subrows. main/ is the folder for this file's own row.
 # There are no rows to begin with; for some to copy, see
 # https://github.com/acmccubbin/fnstrip/tree/main/examples/rows

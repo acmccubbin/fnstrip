@@ -21,7 +21,7 @@ Security problems: see [SECURITY.md](SECURITY.md), not a public issue.
 A build from changed source names itself so: `fnstrip --version` and `--check` show
 `0.6.0+modified.<fingerprint>` instead of `0.6.0`. If yours does and you didn't change fnstrip
 yourself (a setup kit may patch it), say so, and where it came from. A version such as
-`0.8.0-dev+<fingerprint>` is a development build, on the way to 0.8.0.
+`0.8.1-dev+<fingerprint>` is a development build, on the way to 0.8.1.
 
 ## Changes
 
@@ -47,7 +47,7 @@ its version and misses every fix after it. If you do ship a patch, it shows as
 
 ## Releasing (maintainers)
 
-Between releases the version ends in `-dev` (`0.8.0-dev` on the way to 0.8.0).
+Between releases the version ends in `-dev` (`0.8.1-dev` on the way to 0.8.1).
 
 1. Set the version, without `-dev`, in `Cargo.toml` and `web/Cargo.toml`, `cargo build` (updates
    `Cargo.lock`), date the CHANGELOG section, and run
@@ -70,7 +70,8 @@ An update must never break or change someone's setup. So:
 - Settings and row files that work today keep working, and keep meaning the same. A setting is
   never removed; one that's no longer needed is still accepted, and does nothing.
 - A new feature gets a new setting, which does nothing until it's used. Without it, the bar looks
-  and behaves as it did.
+  and behaves as it did. An exception is for the maintainer to decide, needs a setting that turns it off, and
+  is said at the top of the release's notes (`fn_hold`, 0.8.1).
 - What can be done in the config (a button, a row, an example) isn't built into fnstrip.
 
 `tests/configs` has the configs of past releases, and a test that loads them.

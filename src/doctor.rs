@@ -1241,6 +1241,18 @@ fn touch_finding(how: &TouchActivity, hyprland: bool, desktop: Option<&str>) -> 
     }
 }
 
+/// Whether Fn held for a key of the keyboard can be told from Fn held by itself.
+fn fn_finding(told: bool, desktop: Option<&str>) -> Finding {
+    if told {
+        return good("Fn: held by itself, the F-keys stay; used with a key, they don't".to_owned());
+    }
+    note(format!(
+        "Fn: {} doesn't say when a key is pressed, so the F-keys stay after Fn with Page Down too",
+        desktop.unwrap_or("your desktop")
+    ))
+    .tell("if that bothers you: fn_hold = \"back\" in config.toml, and they never stay")
+}
+
 /// Whether the bar's screensaver can follow the desktop's. None: it's off.
 fn screen_findings(config: &Config, lock: Finding) -> Vec<Finding> {
     let hyprland = lock::hyprland("j/version", |answer| {
@@ -1252,6 +1264,12 @@ fn screen_findings(config: &Config, lock: Finding) -> Vec<Finding> {
         dark_finding(config.dark_with_screen, crate::screen::off()),
         touch_finding(&config.touch_activity, hyprland, desktop.as_deref()),
     ];
+    if config.fn_hold_stays {
+        findings.push(fn_finding(
+            crate::input_watch::available(),
+            desktop.as_deref(),
+        ));
+    }
     let on_the_bar = saver_choice::path().and_then(|path| Choice::made_on_the_bar(config, &path));
     findings.push(saver_finding(
         config,

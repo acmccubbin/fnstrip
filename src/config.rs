@@ -30,6 +30,8 @@ pub const DEFAULT_CONFIG: &str = include_str!("../config/default.toml");
 pub struct Config {
     /// Esc + F1–F12 show with Fn up, instead of the controls (`default_row = "function"`).
     pub function_row_first: bool,
+    /// Fn held by itself and let go keeps the row it shows, until a tap (not with `fn_hold = "back"`).
+    pub fn_hold_stays: bool,
     /// The row that a double-tap of Fn shows, by name (`double_tap`).
     pub double_tap: String,
     /// The light show when the renderer starts (`startup_animation = "on"`, the default).
@@ -491,6 +493,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             function_row_first: false,
+            fn_hold_stays: true,
             double_tap: MAIN_ROW.to_owned(),
             startup_animation: true,
             extras: Vec::new(),
@@ -910,14 +913,14 @@ impl Config {
                 };
             }
             "double_tap" => self.double_tap = value.text(key)?,
+            "fn_hold" => self.fn_hold_stays = value.stays(key)?,
             "startup_animation" => self.startup_animation = value.on_off(key)?,
             "screensaver" => {
-                self.screensaver = match value {
-                    Value::Bool(false) => None,
-                    value => match value.text(key)?.as_str() {
-                        "off" => None,
-                        name => Some(saver_art(name).ok_or(SAVERS)?),
-                    },
+                self.screensaver = match value.switch() {
+                    Some(false) => None,
+                    // On, but which one?
+                    Some(true) => return Err(SAVERS.into()),
+                    None => Some(saver_art(&value.text(key)?).ok_or(SAVERS)?),
                 };
             }
             "screensaver_colors" => self.screensaver_colors = saver_colours(&value.text(key)?)?,
@@ -925,50 +928,32 @@ impl Config {
                 self.screensaver_effects = effect_names(&value.text(key)?)?;
             }
             "screensaver_status" => {
-                self.screensaver_status = match value.text(key)?.trim() {
-                    "auto" => None,
-                    "" | "on" | "off" => return Err(SAVER_STATUS.into()),
-                    command => Some(command.to_owned()),
+                self.screensaver_status = match value.how(key).map_err(|_| SAVER_STATUS)? {
+                    How::Auto => None,
+                    How::Off => return Err(SAVER_STATUS.into()),
+                    How::Command(command) => Some(command),
                 };
             }
             "dark_with_screen" => self.dark_with_screen = value.on_off(key)?,
             "locked_status" => {
-                self.locked_status = match value {
-                    Value::Bool(false) => LockedStatus::Off,
-                    value => match value.text(key)?.trim() {
-                        "auto" => LockedStatus::Auto,
-                        "off" => LockedStatus::Off,
-                        "" | "on" => {
-                            return Err(
-                                "locked_status must be \"auto\", \"off\" or a command".into()
-                            );
-                        }
-                        command => LockedStatus::Command(command.to_owned()),
-                    },
+                self.locked_status = match value.how(key)? {
+                    How::Auto => LockedStatus::Auto,
+                    How::Off => LockedStatus::Off,
+                    How::Command(command) => LockedStatus::Command(command),
                 };
             }
             "touch_activity" => {
-                self.touch_activity = match value {
-                    Value::Bool(false) => TouchActivity::Off,
-                    value => match value.text(key)?.trim() {
-                        "auto" => TouchActivity::Auto,
-                        "off" => TouchActivity::Off,
-                        "" | "on" => {
-                            return Err(
-                                "touch_activity must be \"auto\", \"off\" or a command".into()
-                            );
-                        }
-                        command => TouchActivity::Command(command.to_owned()),
-                    },
+                self.touch_activity = match value.how(key)? {
+                    How::Auto => TouchActivity::Auto,
+                    How::Off => TouchActivity::Off,
+                    How::Command(command) => TouchActivity::Command(command),
                 };
             }
             "locked_clock" => {
-                self.locked_clock = match value {
-                    Value::Bool(false) => String::new(),
-                    value => match value.text(key)?.trim() {
-                        "off" => String::new(),
-                        format => format.to_owned(),
-                    },
+                self.locked_clock = match value.switch() {
+                    Some(true) => DEFAULT_CLOCK.to_owned(),
+                    Some(false) => String::new(),
+                    None => value.text(key)?.trim().to_owned(),
                 };
             }
             "title" => self.row.title = Some(value.text(key)?),
@@ -1219,8 +1204,8 @@ enum Section {
     Unknown,
 }
 
-/// A value: a quoted string, `true`/`false` for the on/off settings, or a whole number for
-/// a custom button's thresholds.
+/// A value: a quoted string, a bare word for on or off, or a whole number for a custom
+/// button's thresholds.
 #[derive(Debug)]
 enum Value {
     Text(String),
@@ -1244,25 +1229,72 @@ impl Value {
         }
     }
 
-    /// `"on"`/`"off"`, or `true`/`false`.
-    fn on_off(self, key: &str) -> Result<bool, String> {
+    /// On or off, in any of the usual words (see [`switch_word`]), quoted or not. None if it
+    /// says something else.
+    fn switch(&self) -> Option<bool> {
         match self {
-            Self::Bool(on) => Ok(on),
-            Self::Text(text) if text == "on" => Ok(true),
-            Self::Text(text) if text == "off" => Ok(false),
-            Self::Text(_) | Self::Number(_) => Err(format!("{key} must be \"on\" or \"off\"")),
+            Self::Bool(on) => Some(*on),
+            Self::Text(text) | Self::Number(text) => switch_word(text),
         }
+    }
+
+    /// A setting that's only on or off.
+    fn on_off(self, key: &str) -> Result<bool, String> {
+        self.switch()
+            .ok_or_else(|| format!("{key} must be \"on\" or \"off\""))
+    }
+
+    /// `fn_hold`: on is "stay", off is "back".
+    fn stays(self, key: &str) -> Result<bool, String> {
+        match (self.switch(), &self) {
+            (Some(on), _) => Ok(on),
+            (None, Self::Text(text)) if text == "stay" => Ok(true),
+            (None, Self::Text(text)) if text == "back" => Ok(false),
+            _ => Err(format!("{key} must be \"stay\" or \"back\"")),
+        }
+    }
+
+    /// How fnstrip finds something out, or does it: on is "auto".
+    fn how(self, key: &str) -> Result<How, String> {
+        let error = || format!("{key} must be \"auto\", \"off\" or a command");
+        match self.switch() {
+            Some(true) => return Ok(How::Auto),
+            Some(false) => return Ok(How::Off),
+            None => {}
+        }
+        match self.text(key).map_err(|_| error())?.trim() {
+            "" => Err(error()),
+            "auto" => Ok(How::Auto),
+            command => Ok(How::Command(command.to_owned())),
+        }
+    }
+}
+
+/// See [`Value::how`].
+enum How {
+    Auto,
+    Off,
+    Command(String),
+}
+
+/// The usual words for on and off, in upper or lower case.
+fn switch_word(word: &str) -> Option<bool> {
+    match word.trim().to_ascii_lowercase().as_str() {
+        "on" | "true" | "yes" | "1" => Some(true),
+        "off" | "false" | "no" | "0" => Some(false),
+        _ => None,
     }
 }
 
 fn parse_value(value: &str) -> Result<Value, String> {
     match value {
-        "true" => Ok(Value::Bool(true)),
-        "false" => Ok(Value::Bool(false)),
         _ if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) => {
             Ok(Value::Number(value.to_owned()))
         }
-        _ => parse_string(value).map(Value::Text),
+        _ => match switch_word(value) {
+            Some(on) => Ok(Value::Bool(on)),
+            None => parse_string(value).map(Value::Text),
+        },
     }
 }
 
@@ -1303,6 +1335,7 @@ impl PartialExtra {
             }
             "default_row"
             | "double_tap"
+            | "fn_hold"
             | "startup_animation"
             | "debug_gestures"
             | "temperature_unit"
@@ -1434,7 +1467,7 @@ fn parse_string(value: &str) -> Result<String, String> {
     let mut characters = value.chars();
     let quote = characters.next();
     if !matches!(quote, Some('"' | '\'')) {
-        return Err("values must be quoted strings (or true/false)".to_owned());
+        return Err("values must be quoted strings (or on/off, true/false)".to_owned());
     }
     let mut output = String::new();
     while let Some(character) = characters.next() {
@@ -1826,7 +1859,7 @@ mod tests {
                 assert_eq!(extra.interface, interface);
             }
         }
-        assert_eq!(seen, 6);
+        assert_eq!(seen, 7);
     }
 
     /// The same promise, for what 0.7.0 added.
@@ -1868,6 +1901,20 @@ mod tests {
         let menu = config.menu_buttons();
         assert_eq!(menu.len(), 1);
         assert_eq!(menu[0].opens.as_deref(), Some(MAIN_ROW));
+    }
+
+    /// The same promise, for what 0.8.1 added.
+    #[test]
+    fn settings_of_0_8_1_still_work() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/configs/v0.8.1/config.toml");
+        let (config, problems) = Config::read_from(&file);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(!config.fn_hold_stays);
+        assert!(!config.startup_animation);
+        assert!(!config.dark_with_screen);
+        assert_eq!(config.locked_status, LockedStatus::Auto);
+        assert_eq!(config.touch_activity, TouchActivity::Off);
+        assert_eq!(config.locked_clock, "%H:%M");
     }
 
     /// The same promise, for what 0.6.0 added: custom buttons, rows, subrows and the menu.
@@ -2169,11 +2216,93 @@ mod tests {
             Some("pidof -q saver".to_owned())
         );
         assert!(
-            problem("debug_gestures = \"yes\"")
+            problem("debug_gestures = \"maybe\"")
                 .1
                 .contains("\"on\" or \"off\"")
         );
         assert!(problem("theme = true").1.contains("quoted string"));
+    }
+
+    /// Every way to write on and off, in every setting that has an on or an off.
+    #[test]
+    fn on_and_off_can_be_written_in_the_usual_ways() {
+        let spellings = |words: [&str; 4]| -> Vec<String> {
+            words
+                .iter()
+                .flat_map(|word| {
+                    let mut capital = word.to_string();
+                    capital[..1].make_ascii_uppercase();
+                    [word.to_string(), capital, word.to_ascii_uppercase()]
+                })
+                .flat_map(|word| [format!("\"{word}\""), format!("'{word}'"), word])
+                .collect()
+        };
+        let on = spellings(["on", "true", "yes", "1"]);
+        let off = spellings(["off", "false", "no", "0"]);
+        for (is_on, words) in [(true, on), (false, off)] {
+            assert_eq!(words.len(), 36);
+            for word in words {
+                let set = |key: &str| clean(&format!("{key} = {word}"));
+                let refused = |key: &str| {
+                    let (config, problems) = Config::parse(&format!("{key} = {word}"));
+                    assert_eq!(problems.len(), 1, "{key} = {word}");
+                    assert_eq!(config, clean(""), "{key} = {word}");
+                };
+                assert_eq!(set("startup_animation").startup_animation, is_on, "{word}");
+                assert_eq!(set("dark_with_screen").dark_with_screen, is_on, "{word}");
+                assert_eq!(set("fn_hold").fn_hold_stays, is_on, "{word}");
+                assert_eq!(set("menu").row.menu, is_on, "{word}");
+                assert_eq!(set("debug_gestures"), clean(""), "{word}");
+                let (lock, touch, clock) = if is_on {
+                    (LockedStatus::Auto, TouchActivity::Auto, DEFAULT_CLOCK)
+                } else {
+                    (LockedStatus::Off, TouchActivity::Off, "")
+                };
+                assert_eq!(set("locked_status").locked_status, lock, "{word}");
+                assert_eq!(set("touch_activity").touch_activity, touch, "{word}");
+                assert_eq!(set("locked_clock").locked_clock, clock, "{word}");
+                // On doesn't say which one, and off is `screensaver`'s to say.
+                if is_on {
+                    refused("screensaver");
+                    assert_eq!(set("screensaver_status").screensaver_status, None);
+                } else {
+                    assert_eq!(set("screensaver").screensaver, None);
+                    refused("screensaver_status");
+                }
+                // Neither means anything here.
+                for key in [
+                    "default_row",
+                    "theme",
+                    "temperature_unit",
+                    "screensaver_colors",
+                ] {
+                    refused(key);
+                }
+            }
+        }
+        // Other words and numbers aren't on or off.
+        for word in ["2", "10", "01", "\"\"", "\"o\"", "\"onn\"", "\"y\""] {
+            for key in ["startup_animation", "dark_with_screen", "fn_hold"] {
+                assert_eq!(
+                    Config::parse(&format!("{key} = {word}")).1.len(),
+                    1,
+                    "{word}"
+                );
+            }
+        }
+        // A command that only begins with one is a command.
+        assert_eq!(
+            clean("locked_status = \"true && pidof x\"").locked_status,
+            LockedStatus::Command("true && pidof x".to_owned())
+        );
+        // And a button's text and thresholds stay as they're written.
+        let config = clean(
+            "[[extras]]\nicon = \"custom\"\nsource = \"/x\"\nlabel = \"On\"\n\
+             bar1 = \"{a}\"\nwarn = 0\nalert = 1\n",
+        );
+        let button = config.extras[0].custom.as_ref().expect("a custom button");
+        assert_eq!(button.label.as_deref(), Some("On"));
+        assert_eq!((button.warn, button.alert), (Some(0), Some(1)));
     }
 
     #[test]
@@ -2196,6 +2325,14 @@ mod tests {
         assert_eq!(clean("").theme, Theme::DEFAULT);
         assert!(problem("theme = \"neon\"").1.contains("unknown theme"));
         assert_eq!(problem("[colors]\nplate = \"grey\"").0, 2);
+    }
+
+    #[test]
+    fn fn_hold_is_a_top_level_setting() {
+        assert!(clean("").fn_hold_stays);
+        assert!(clean("fn_hold = 'stay'").fn_hold_stays);
+        assert!(!clean("fn_hold = 'back'").fn_hold_stays);
+        assert_eq!(problem("\nfn_hold = 'x'").0, 2);
     }
 
     #[test]

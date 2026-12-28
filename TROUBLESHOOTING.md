@@ -31,6 +31,7 @@ fnstrip's author hasn't tried one, it says so.
   [since startup](#since-startup), [without a desktop](#at-the-login-screen-or-without-a-desktop)
 - [The bar is frozen after logging in again](#the-bar-is-frozen-after-logging-in-again)
 - [Fn does nothing](#fn-does-nothing)
+- [The F-keys stay after Page Down or forward delete](#the-f-keys-stay-after-page-down-or-forward-delete)
 - [A button does nothing, but its command works in a terminal](#a-button-does-nothing-but-its-command-works-in-a-terminal)
 - [Holding Esc doesn't work](#holding-esc-doesnt-work)
 - [The bar doesn't lock with the screen, or stays locked](#the-bar-doesnt-lock-with-the-screen-or-stays-locked)
@@ -117,6 +118,14 @@ systemctl --user daemon-reload
 
 (From T1Bridge's [pull request 53](https://github.com/standardagents/t1bridge/pull/53), tested there on
 Omarchy; [80](https://github.com/standardagents/t1bridge/pull/80) is similar, on GNOME.)
+
+## The F-keys stay after Page Down or forward delete
+
+Tap Fn to go back to your row. Held by itself for a second, Fn makes the F-keys stay, and used with a key it shouldn't.
+fnstrip asks your desktop whether a key was pressed; `fnstrip --check` says, under "Screen", if yours can't tell. Then put
+`fn_hold = "back"` in `~/.config/fnstrip/config.toml`, above the first `[[extras]]`, and restart fnstrip.
+
+The other way round, if they don't stay: don't touch the trackpad or move the mouse while you hold Fn. That's input too.
 
 ## Fn does nothing
 
