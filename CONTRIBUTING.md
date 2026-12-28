@@ -21,7 +21,7 @@ Security problems: see [SECURITY.md](SECURITY.md), not a public issue.
 A build from changed source names itself so: `fnstrip --version` and `--check` show
 `0.6.0+modified.<fingerprint>` instead of `0.6.0`. If yours does and you didn't change fnstrip
 yourself (a setup kit may patch it), say so, and where it came from. A version such as
-`0.7.0-dev+<fingerprint>` is a development build, on the way to 0.7.0.
+`0.8.0-dev+<fingerprint>` is a development build, on the way to 0.8.0.
 
 ## Changes
 
@@ -47,10 +47,12 @@ its version and misses every fix after it. If you do ship a patch, it shows as
 
 ## Releasing (maintainers)
 
-Between releases the version ends in `-dev` (`0.7.0-dev` on the way to 0.7.0).
+Between releases the version ends in `-dev` (`0.8.0-dev` on the way to 0.8.0).
 
 1. Set the version, without `-dev`, in `Cargo.toml` and `web/Cargo.toml`, `cargo build` (updates
-   `Cargo.lock`), and date the CHANGELOG section.
+   `Cargo.lock`), date the CHANGELOG section, and run
+   `python3 tools/changelog_to_page.py`, which puts it on the project page. The page's "What's new" also has
+   highlights, written by hand: add the new version's, and drop the oldest of the two.
 2. Record the source: `cargo run --quiet -- --version` prints `source <fingerprint>`; in
    `RELEASE-SOURCE`, replace the previous release's line with `<version> <fingerprint>`, and check that
    `cargo run --quiet -- --version` now names the build without `+modified`. Any later change

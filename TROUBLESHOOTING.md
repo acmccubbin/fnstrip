@@ -167,8 +167,7 @@ Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
 ## Holding Esc doesn't work
 
 T1Bridge can only tap Esc, not hold it down ([issue 71](https://github.com/standardagents/t1bridge/issues/71)), so
-apps that ask you to hold Esc don't see it held. No renderer can change that. In fnstrip, holding Esc for 3 seconds
-opens the About page.
+apps that ask you to hold Esc don't see it held. No renderer can change that.
 
 A real key can be held, so you could make Caps Lock an Esc key, in your desktop's keyboard settings:
 
@@ -202,7 +201,7 @@ is different. A bar that's dark while the screen is on may be this too: try `dar
 
 ## The bar's screensaver doesn't start, or isn't the one in the config
 
-It's off until you turn it on: hold Esc for 3 seconds, tap **Screensaver**, then **Off**, which turns to **On**. From then on it runs while your
+It's off until you turn it on: double-tap Fn and hold, tap **About**, **Screensaver**, then **Off**, which turns to **On**. From then on it runs while your
 desktop's screensaver does. A screen that only turns off isn't one: the bar goes dark with it instead. `fnstrip --check` says, under "Screen", whether
 the bar can tell on your desktop; [COMPATIBILITY.md](COMPATIBILITY.md#4-the-bar-has-a-screensaver-too) has what to set if it can't.
 

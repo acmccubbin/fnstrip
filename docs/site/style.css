@@ -531,6 +531,9 @@ details.by-hand .code { margin-bottom: 16px; }
 .callout ul { margin: 10px 0 0; padding-left: 20px; }
 .callout li + li { margin-top: 6px; }
 #new .cards { margin: 18px 0; }
+#new > h3 { margin: 34px 0 10px; font-size: 22px; }
+.new-links { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; }
+.new-links .chip { text-decoration: none; }
 .small { font-size: 13px; }
 
 /* Reference tables */
@@ -557,8 +560,16 @@ td:first-child { white-space: nowrap; color: var(--text); }
 }
 .faq summary::-webkit-details-marker { display: none; }
 .faq summary::after { content: "+"; float: right; color: var(--muted); font-weight: 400; }
-.faq details[open] summary::after { content: "\2212"; }
+.faq details[open] > summary::after { content: "\2212"; }
 .faq details p { margin: 0; padding: 0 18px 16px; color: #c9c9d2; }
+/* CHANGELOG.md, unfolded (tools/changelog_to_page.py) */
+.changes summary .muted { margin-left: 8px; font-weight: 400; font-size: 14px; }
+.changes details > div { padding: 0 18px 16px; color: #c9c9d2; font-size: 15px; overflow-wrap: anywhere; }
+.changes details p { padding: 0; margin: 0 0 10px; }
+.changes h4 { margin: 16px 0 6px; color: var(--text); font-size: 15px; }
+.changes ul { margin: 6px 0; padding-left: 20px; }
+.changes li + li { margin-top: 6px; }
+.changes .older > div { display: grid; gap: 10px; }
 
 /* About */
 .credits { margin: 0 0 14px; padding-left: 18px; color: #c9c9d2; }

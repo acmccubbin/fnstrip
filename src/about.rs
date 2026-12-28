@@ -1,4 +1,4 @@
-//! The About page (Esc held for 3 seconds, on any row): which fnstrip this is,
+//! The About page (from the menu: Fn double-tapped and held): which fnstrip this is,
 //! what state the config and setup are in, and the tools: restart (reads the config again,
 //! and runs a newly installed fnstrip) and the Screensaver page; the logo and text link to the
 //! project's page. Drawing and hit-testing only; the renderer fills in the facts and acts on taps.

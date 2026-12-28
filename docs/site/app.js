@@ -133,7 +133,9 @@
       const live = EXTRAS.find((p) => p.id === LIVE[button.command]);
       return { id: live?.id ?? `row${i}`, x: button.x, w: EXTRA_WIDTH, button, live };
     });
-    ROWS[name] = Object.assign([ESC, ...back, ...buttons], { row: name, y: row.y, title: row.title });
+    // The menu's own button, as StockBar::about_bounds has it.
+    const about = name === 'menu' ? [{ id: 'about', x: 2094, w: 76, about: true }] : [];
+    ROWS[name] = Object.assign([ESC, ...back, ...buttons, ...about], { row: name, y: row.y, title: row.title });
   }
   const sheets = {};
   /** The picture with every row in this theme; it loads when first asked for. */
@@ -241,11 +243,6 @@
     return rustPixels(rust.row(layer));
   }
 
-  // Holding Esc (on any row) for ESC_HOLD opens the About page, as on the bar: its plate
-  // fills from the bottom after ESC_FILL_AFTER, and no Esc is sent.
-  const ESC_HOLD = 3000;
-  const ESC_FILL_AFTER = 300;
-
   function drawRow(plates = layout()) {
     if (plates.row) {
       const sheet = rowSheet(themeName);
@@ -257,7 +254,6 @@
         ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
         ctx.fillRect(down.x, 0, down.w, H);
       }
-      // Esc is the live one, so holding it fills it up here too.
       const pixels = renderRow(EXTRAS);
       ctx.putImageData(pixels, 0, 0, 0, 0, ESC.w, H);
       for (const { x, w, live } of plates.filter((p) => p.live)) {
@@ -266,22 +262,6 @@
       return;
     }
     ctx.putImageData(renderRow(plates), 0, 0);
-  }
-
-  /** The bar itself: its row, with a held Esc filling (and opening the About page). */
-  function drawBar() {
-    const held = touch?.escAt != null && state.pressed === 'esc' ? performance.now() - touch.escAt : 0;
-    if (held >= ESC_HOLD) {
-      touch = null;
-      state.pressed = null;
-      openAbout();
-      drawAbout();
-      return;
-    }
-    const filling = held >= ESC_FILL_AFTER;
-    rust?.esc_hold(filling ? 1 : 0, filling ? Math.round(((held - ESC_FILL_AFTER) / (ESC_HOLD - ESC_FILL_AFTER)) * 1000) : 0);
-    drawRow();
-    rust?.esc_hold(0, 0); // only the bar, not the themes' pictures
   }
 
   // ---- The About page: the renderer's own (src/about.rs) ------------------------------------
@@ -739,7 +719,7 @@
     sim.busy += 0.4;
     // The speaker and keyboard icons are buttons: mute, and backlight off/on.
     const iconTap = (p.id === 'volume' || p.id === 'keyboard') && x < p.x + SLIDER_ICON;
-    touch = { plate: p, startX: x, moved: false, muteTap: iconTap, escAt: p.id === 'esc' ? performance.now() : null };
+    touch = { plate: p, startX: x, moved: false, muteTap: iconTap };
     state.pressed = p.slider ? null : p.id;
     if (p.slider && !touch.muteTap) setLevel(p, x);
   });
@@ -775,8 +755,6 @@
     if (Math.abs(x - touch.startX) > 12) touch.moved = true;
     if (p.slider && (!touch.muteTap || touch.moved)) setLevel(p, Math.min(Math.max(x, p.x), p.x + p.w));
     if (!p.slider) state.pressed = x >= p.x && x < p.x + p.w ? p.id : null;
-    // Off Esc, the hold starts over.
-    if (p.id === 'esc') touch.escAt = state.pressed === 'esc' ? touch.escAt ?? performance.now() : null;
   });
 
   function release(event) {
@@ -836,7 +814,7 @@
     Object.assign(state, { row: name, extras: false, pressed: null });
     panTarget = 0;
     say(name === 'menu'
-      ? '<b>the menu</b>: a button for each row you have; tap one'
+      ? '<b>the menu</b>: a button for each row you have, and <b>About</b> at the right end; tap one'
       : name.includes('/')
         ? `<b>${ROWS[name].title}</b>, a row inside another: ‹ or fn goes back up`
         : `<b>${ROWS[name].title}</b>: tap its buttons; fn leaves`);
@@ -854,6 +832,10 @@
       say(music.playing
         ? `<b>playing ${track}</b>, a loop synthesized in your browser <span class="cmd">(on the bar: any MPRIS player)</span>`
         : p.id === 'playpause' ? '<b>paused</b>' : `<b>${track}</b> is up next: tap play`);
+      return;
+    }
+    if (p.about) {
+      openAbout();
       return;
     }
     if (p.back) {
@@ -1164,7 +1146,7 @@
       camera.update();
       if (saver.open) saver.draw();
       else if (about.open) drawAbout();
-      else drawBar();
+      else drawRow();
       if (saver.open || about.open) {
         // The page owns the bar.
       } else if (intro.frozen !== undefined) {

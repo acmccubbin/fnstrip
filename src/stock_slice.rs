@@ -218,6 +218,10 @@ pub enum StockAction {
     Extra(u8),
     /// The back button of a subrow: up to the row it belongs to.
     Back,
+    /// The menu's About button.
+    About,
+    /// The tip in a menu without rows: how to add some, in the browser.
+    AddRows,
     /// Set a level from the slider, in percent.
     SetLevel(SliderKind, u8),
 }
@@ -345,8 +349,29 @@ const EXTRA_GAP: u32 = EXTRA_PITCH - EXTRA_WIDTH;
 /// Where a subrow's buttons start: ten of them end at the bar's end.
 const SUBROW_X: u32 = ACTIVE_RIGHT - 10 * EXTRA_PITCH + EXTRA_GAP;
 const BACK_KEY: &str = "fn";
+/// The menu's About button: the room that ten buttons leave at the bar's end.
+const ABOUT_X: u32 = EXTRA_X + 10 * EXTRA_PITCH;
+const ABOUT_LABEL: &str = "About";
+/// What a menu without rows says instead.
+const TIP: [&str; 2] = [
+    "Your rows of buttons go here. There are none yet: each file in ~/.config/fnstrip/rows/ is one.",
+    "Tap here to see how to add some, with examples to copy.",
+];
+const TIP_PADDING: u32 = 24;
 /// The room above the back button's arrow and below its text, together.
 const BACK_MARGIN: u32 = 8;
+
+/// What the extras row is besides its buttons (see [`StockBar::with_menu`]).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Menu {
+    /// An ordinary row.
+    #[default]
+    No,
+    /// The menu of the rows, with an About button at the right end.
+    Rows,
+    /// The menu when there are no rows: how to add some, and the About button.
+    Empty,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct LaidOutControl {
@@ -365,6 +390,7 @@ pub struct StockBar {
     right: u16,
     /// The extras row is a subrow (see [`StockBar::with_back`]).
     back: bool,
+    menu: Menu,
     function_row_first: bool,
     theme: Theme,
 }
@@ -388,6 +414,7 @@ impl StockBar {
                 extras: [None; MAX_EXTRAS],
                 right: 0,
                 back: false,
+                menu: Menu::No,
                 function_row_first: false,
                 theme: Theme::DEFAULT,
             })
@@ -449,6 +476,68 @@ impl StockBar {
     pub const fn with_back(mut self, back: bool) -> Self {
         self.back = back;
         self
+    }
+
+    /// The same bar with its extras row as a menu: its buttons, which are on the left, or a tip,
+    /// and the About button at the right end.
+    #[must_use]
+    pub const fn with_menu(mut self, menu: Menu) -> Self {
+        self.menu = menu;
+        self
+    }
+
+    /// Where a menu's About button sits. Ten buttons leave room for it.
+    #[must_use]
+    pub fn about_bounds(self) -> Option<Rectangle> {
+        (self.menu != Menu::No).then(|| self.plate(ABOUT_X, ACTIVE_RIGHT))
+    }
+
+    /// Where an empty menu's tip sits: all between Esc and the About button.
+    #[must_use]
+    pub fn tip_bounds(self) -> Option<Rectangle> {
+        (self.menu == Menu::Empty).then(|| self.plate(EXTRA_X, ABOUT_X - EXTRA_GAP))
+    }
+
+    /// A plate from `left` to `right`, at the bar's native width.
+    fn plate(self, left: u32, right: u32) -> Rectangle {
+        let x = self.scaled_x(left);
+        Rectangle {
+            x,
+            y: self.scaled_y(PLATE_Y),
+            width: self.scaled_x(right).saturating_sub(x).max(1),
+            height: self.scaled_y(PLATE_HEIGHT).max(1),
+        }
+    }
+
+    /// The menu's own parts: the About button, and the tip if there are no rows.
+    fn draw_menu(
+        self,
+        frame: &mut Xrgb8888Frame<'_>,
+        pressed: Option<StockAction>,
+    ) -> Result<(), StockSliceError> {
+        let line = TEXT.height();
+        if let Some(bounds) = self.about_bounds() {
+            self.draw_plate(frame, bounds, StockAction::About, pressed)?;
+            if bounds.height >= line {
+                let x = bounds.x + bounds.width.saturating_sub(TEXT.width(ABOUT_LABEL)) / 2;
+                let y = bounds.y + (bounds.height - line) / 2;
+                TEXT.draw(frame, x, y, ABOUT_LABEL, self.theme.label);
+            }
+        }
+        if let Some(bounds) = self.tip_bounds() {
+            self.draw_plate(frame, bounds, StockAction::AddRows, pressed)?;
+            if bounds.height >= 2 * line {
+                let padding = self.scaled_x(TIP_PADDING);
+                let room = bounds.width.saturating_sub(2 * padding);
+                let mut y = bounds.y + (bounds.height - 2 * line) / 2;
+                for text in TIP {
+                    let text = TEXT.fit(text, room);
+                    TEXT.draw(frame, bounds.x + padding, y, &text, self.theme.label);
+                    y += line;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Where a subrow's back button sits: between Esc and the first button. Ten buttons leave
@@ -575,6 +664,15 @@ impl StockBar {
                 }
                 if self.back_bounds().is_some_and(|back| contains(back, x, y)) {
                     return Some(StockAction::Back);
+                }
+                if self
+                    .about_bounds()
+                    .is_some_and(|about| contains(about, x, y))
+                {
+                    return Some(StockAction::About);
+                }
+                if self.tip_bounds().is_some_and(|tip| contains(tip, x, y)) {
+                    return Some(StockAction::AddRows);
                 }
                 return self
                     .extra_controls()
@@ -814,6 +912,7 @@ impl StockBar {
         if let Some(bounds) = self.back_bounds() {
             self.draw_back(frame, bounds, pressed)?;
         }
+        self.draw_menu(frame, pressed)?;
         for (index, icon, bounds) in self.extra_controls() {
             if levels.extras_live & (1 << index) != 0 {
                 continue;
@@ -1048,43 +1147,6 @@ impl StockBar {
         contains(bounds, x, y)
             .then(|| function_action(slot))
             .flatten()
-    }
-
-    /// Esc being held towards the About page: its plate fills from the bottom up, in the
-    /// theme's fill colour, to `per_mille` thousandths.
-    ///
-    /// # Errors
-    ///
-    /// Rejects an internally invalid draw.
-    pub fn draw_escape_hold(
-        self,
-        frame: &mut Xrgb8888Frame<'_>,
-        per_mille: u32,
-    ) -> Result<(), StockSliceError> {
-        let bounds = self.escape_bounds();
-        let radius = self.scaled_y(PLATE_RADIUS).max(1);
-        self.surface(frame, bounds, self.theme.pressed)?;
-        let filled = bounds.height * per_mille.min(1_000) / 1_000;
-        if filled > 0 {
-            // The slider fill, brought towards the label colour: some themes' fills sit
-            // close to the pressed plate (they're behind a level, not a progress bar).
-            let fill = self
-                .theme
-                .plate_colour(self.theme.fill, bounds.x, self.width);
-            let towards = |from: u8, to: u8| {
-                let (from, to) = (u16::from(from), u16::from(to));
-                u8::try_from((from * 3 + to * 2) / 5).unwrap_or(u8::MAX)
-            };
-            let label = self.theme.label;
-            let colour = Rgb {
-                red: towards(fill.red, label.red),
-                green: towards(fill.green, label.green),
-                blue: towards(fill.blue, label.blue),
-            };
-            stock_art::draw_plate_fill_up(frame, bounds, radius, filled, colour)?;
-        }
-        stock_art::draw_label(frame, bounds, stock_labels::ESC, self.theme.label)?;
-        Ok(())
     }
 
     /// Where the Esc plate is (the About page puts "done" there).
@@ -1436,6 +1498,40 @@ mod tests {
         );
         let far_right = DisplayContact::new(1, 2_100.0, 30.0).unwrap();
         assert_eq!(bar.action_at(far_right, Layer::Extras), None);
+    }
+
+    #[test]
+    fn a_menu_has_an_about_button_beside_ten_rows_or_a_tip() {
+        let bar = StockBar::new(2_170, 60, StockCapabilities::default()).unwrap();
+        let at = |bar: StockBar, x: u32| {
+            let contact = DisplayContact::new(1, f64::from(x), 30.0).unwrap();
+            bar.action_at(contact, Layer::Extras)
+        };
+        let full = bar
+            .with_extras(&[ExtraIcon::Custom; MAX_EXTRAS])
+            .with_sides(0)
+            .with_menu(Menu::Rows);
+        let about = full.about_bounds().expect("an About button");
+        assert!(about.width >= 72, "wide enough for a finger");
+        assert_eq!(about.x + about.width, NATIVE_WIDTH);
+        assert!(TEXT.width(ABOUT_LABEL) + 8 <= about.width);
+        let last = full.extra_bounds(9).unwrap();
+        assert!(last.x + last.width < about.x);
+        assert_eq!(at(full, last.x + 90), Some(StockAction::Extra(9)));
+        assert_eq!(at(full, about.x + 40), Some(StockAction::About));
+        assert_eq!(full.tip_bounds(), None);
+        // Without rows, a tip has their place, and its text fits.
+        let empty = bar.with_menu(Menu::Empty);
+        let tip = empty.tip_bounds().expect("a tip");
+        for text in TIP {
+            assert_eq!(TEXT.fit(text, tip.width - 2 * TIP_PADDING), text);
+        }
+        assert_eq!(at(empty, tip.x + 500), Some(StockAction::AddRows));
+        assert_eq!(at(empty, about.x + 40), Some(StockAction::About));
+        assert_eq!(at(empty, 40), Some(StockAction::Escape));
+        // Other rows have neither.
+        assert_eq!((bar.about_bounds(), bar.tip_bounds()), (None, None));
+        assert_eq!(at(bar, about.x + 40), None);
     }
 
     #[test]

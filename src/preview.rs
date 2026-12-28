@@ -12,7 +12,7 @@ use crate::custom::{self, Face, Reader};
 use crate::extras::{Faces, LiveFaces};
 use crate::framebuffer::Xrgb8888Frame;
 use crate::png;
-use crate::stock_slice::{Layer, StockBar, StockCapabilities, StockLevels};
+use crate::stock_slice::{Layer, Menu, StockBar, StockCapabilities, StockLevels};
 
 const WIDTH: u32 = 2_170;
 const HEIGHT: u32 = 60;
@@ -21,7 +21,7 @@ const GAP: u32 = 8;
 const GAP_RGB: [u8; 3] = [40, 40, 44];
 
 /// The rows in the order the bar shows them: the default row, the other one (Fn held),
-/// then the extras (Fn double-tapped; the config's further rows of buttons follow it).
+/// then the extras (Fn double-tapped; the menu and the config's further rows follow it).
 #[must_use]
 pub fn rows(config: &Config) -> [Layer; 3] {
     if config.function_row_first {
@@ -87,16 +87,28 @@ pub fn render(config: &Config, faces: Vec<Vec<Option<Face>>>) -> Result<Vec<u8>,
     let mut pixels = vec![0; (WIDTH * HEIGHT * 4) as usize];
     let mut faces = faces.into_iter();
     let fixed = rows(config).map(|layer| (layer, config.extras.as_slice()));
-    let further = config.all_rows().skip(1);
-    let further = further.map(|(name, extras)| (Layer::Extras, extras, name.contains('/')));
-    let fixed = fixed.map(|(layer, extras)| (layer, extras, false));
-    for (index, (layer, extras, subrow)) in fixed.into_iter().chain(further).enumerate() {
+    let menu_buttons = config.menu_buttons();
+    let menu = if menu_buttons.is_empty() {
+        Menu::Empty
+    } else {
+        Menu::Rows
+    };
+    let menu = (Layer::Extras, menu_buttons.as_slice(), false, menu);
+    let further = config.rows.iter().map(|row| {
+        let subrow = row.name.contains('/');
+        (Layer::Extras, row.extras.as_slice(), subrow, Menu::No)
+    });
+    let further = std::iter::once(menu).chain(further);
+    let fixed = fixed.map(|(layer, extras)| (layer, extras, false, Menu::No));
+    for (index, (layer, extras, subrow, menu)) in fixed.into_iter().chain(further).enumerate() {
         let icons: Vec<_> = extras.iter().map(|extra| extra.icon).collect();
         let bar = base
             .with_extras(&icons)
             .with_sides(config::sides(extras))
-            .with_back(subrow);
+            .with_back(subrow)
+            .with_menu(menu);
         let faces = match layer {
+            Layer::Extras if menu != Menu::No => row_faces(config::MENU_ROW, extras, false),
             Layer::Extras => faces.next().unwrap_or_default(),
             Layer::Controls | Layer::Function | Layer::Locked => Vec::new(),
         };
@@ -146,7 +158,7 @@ pub fn render(config: &Config, faces: Vec<Vec<Option<Face>>>) -> Result<Vec<u8>,
 #[must_use]
 pub fn height(config: &Config) -> u32 {
     let further = u32::try_from(config.rows.len()).unwrap_or(0);
-    HEIGHT * 3 + GAP * 2 + (HEIGHT + GAP) * further
+    HEIGHT * 4 + GAP * 3 + (HEIGHT + GAP) * further
 }
 
 /// Draws `config` into a PNG at `path`; `run_commands`: see [`faces`].
@@ -166,7 +178,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn draws_three_rows_of_the_default_config() {
+    fn draws_the_rows_of_the_default_config_and_the_menu() {
         let mut config = Config::default_config();
         let rgb = render(&config, Vec::new()).unwrap();
         assert_eq!(rgb.len(), (WIDTH * height(&config) * 3) as usize);
@@ -177,10 +189,10 @@ mod tests {
             extras: config.extras.clone(),
         });
         let taller = render(&config, Vec::new()).unwrap();
-        assert_eq!(taller.len(), (WIDTH * 264 * 3) as usize);
+        assert_eq!(taller.len(), (WIDTH * 332 * 3) as usize);
         // Every row has something drawn on it, not just background.
         let row_bytes = (WIDTH * 3) as usize;
-        for row in 0..3_usize {
+        for row in 0..4_usize {
             let top = row * (HEIGHT + GAP) as usize * row_bytes;
             let pixels = &rgb[top..top + HEIGHT as usize * row_bytes];
             assert!(
@@ -200,10 +212,10 @@ mod tests {
         assert_eq!(faces(&config, false), [[None]]);
         let drawn = faces(&config, true);
         assert_eq!(drawn[0][0].as_ref().unwrap().describe(), "load; 97%");
-        // The alert's red, on the left half of the last row.
+        // The alert's red, on the left half of the extras row.
         let rgb = render(&config, drawn).unwrap();
         let row_bytes = (WIDTH * 3) as usize;
-        let last = &rgb[2 * (HEIGHT + GAP) as usize * row_bytes..];
+        let last = &rgb[2 * (HEIGHT + GAP) as usize * row_bytes..][..HEIGHT as usize * row_bytes];
         assert!(last.chunks_exact(row_bytes).any(|row| {
             row[..row_bytes / 2]
                 .as_chunks::<3>()

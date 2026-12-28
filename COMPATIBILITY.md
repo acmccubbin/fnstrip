@@ -107,7 +107,7 @@ We don't know of one for GNOME on Wayland or for Sway. If you do, please say.
 
 ## 4. The bar has a screensaver too
 
-**Try it on any desktop:** hold Esc for 3 seconds, tap **Screensaver**, and tap one. It plays until you touch the bar or press Fn. Nothing here
+**Try it on any desktop:** double-tap Fn and hold, tap **About**, then **Screensaver**, and tap one. It plays until you touch the bar or press Fn. Nothing here
 is needed for that.
 
 **Starting by itself** is what depends on your desktop, and it's off until you tap **Off** on that page (it then says **On**), or set `screensaver` in

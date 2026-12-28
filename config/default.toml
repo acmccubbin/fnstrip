@@ -16,10 +16,14 @@
 #               "function" (Esc + F1-F12; the controls while Fn is held). Goes above the
 #               first [[extras]].
 #
+# double_tap = "main" (default: this file's buttons) or the name of a row of yours, such as "music":
+#               what a quick double-tap of Fn shows (see "More rows" below). The menu, which a
+#               held double-tap shows, has all the others. Also above the first [[extras]].
+#
 # startup_animation = "on" (default: a light show with the fnstrip logo when the renderer
 #               starts; a touch or Fn skips it) or "off". Also above the first [[extras]].
 #
-# The About page (hold Esc for 3 seconds, on any row; it also opens by itself when you save
+# The About page (double-tap Fn and hold, then tap About; it also opens by itself when you save
 # a change here) shows the version and whether this file has a mistake or has changed,
 # and has the tools: Restart (to apply changes to this file, such as a new one from the
 # project page) and Screensaver (see below). The old debug_gestures setting is no longer
@@ -46,7 +50,7 @@
 #               "%-I:%M %p" is 2:05 PM, "%a %-d %b  %H:%M" has the date too; "off" shows none.
 #               Also above the first [[extras]].
 #
-# The bar's screensaver. The easy way is on the bar: hold Esc for 3 seconds, then tap Screensaver,
+# The bar's screensaver. The easy way is on the bar: double-tap Fn and hold, tap About, then Screensaver,
 # to try them, choose one and its colours, and turn it on. The bar never writes to this file: it
 # keeps that choice in ~/.local/state/fnstrip/screensaver. Whichever changed last counts, the bar or
 # the screensaver and screensaver_colors settings here; `fnstrip --check` says which it is.
@@ -238,23 +242,21 @@
 #
 # More rows: each file in ~/.config/fnstrip/rows/ that ends in .toml is another row of
 # [[extras]] buttons, up to 10 in each. To choose one, double-tap Fn and hold: that shows a menu of
-# them, if you copy 00-menu.toml from the examples below. (Without a menu, each quick double-tap shows
-# the next row, in the order of the files' names; after the last comes the first.) A single press of Fn
-# leaves. Any name will do but main.toml, up to 10 rows and a menu; a number in front (02-radio.toml)
+# them, with About at the right end. A single press of Fn
+# leaves. Any name will do but main.toml, up to 10 rows; a number in front (02-radio.toml)
 # only sets the order. `opens = "radio"` on a button shows the row in that file, and
 # `opens = "main"` the one in this file. fnstrip notices files added, changed or removed, and
 # offers a Restart to apply them.
 # Subrows: a folder with a row's name holds rows of its own, up to 10. rows/agents/01-claude.toml goes
 # with rows/agents.toml (or 03-agents.toml), and opens = "agents/claude" shows it. Only buttons open
-# them: they aren't in the menu or among the double-taps. One press of Fn (or a tap on the back button) goes back up, and another
+# them: they aren't in the menu. One press of Fn (or a tap on the back button) goes back up, and another
 # leaves. There are no subrows of subrows. main/ is the folder for this file's own row.
 # There are no rows to begin with; for some to copy, see
 # https://github.com/acmccubbin/fnstrip/tree/main/examples/rows
-# Two settings are only for these files, above the buttons:
-#   menu  = true: instead of buttons of its own, the row gets one for each other file. It
-#           shows when you double-tap Fn and hold for a moment, and stays until you tap a row
-#           or press Fn. A quick double-tap then always shows the extras row
-#   title = "NAME": what the menu calls this row (by default, the file's name)
+# One setting is only for these files, above the buttons:
+#   title = "NAME": what the menu calls this row (by default, the file's name). About 16 letters fit
+#           on a line, and it can have two; a longer one is cut short with "…"
+# (menu = true, which made the menu up to 0.7.0, isn't needed any more.)
 #
 # Commands depend on your setup. Common swaps (any toggle icon can use any of them):
 #

@@ -121,13 +121,16 @@ def label(button, values):
 def buttons(file):
     """The row's buttons for the page's bar: where each is, its name, and what a tap does."""
     subrow = file.parent != ROWS
-    row = tomllib.loads(file.read_text())
-    if row.get("menu"):
-        others = [other for other in sorted(ROWS.glob("*.toml")) if other != file]
-        extras = [{"icon": "custom", "side": "left", "label": tomllib.loads(other.read_text())["title"],
-                   "opens": plain(other)} for other in others]
-    else:
-        extras = row["extras"]
+    return places_of(tomllib.loads(file.read_text())["extras"], subrow)
+
+
+def menu_buttons():
+    """The menu's, which fnstrip makes: one for each row."""
+    return places_of([{"icon": "custom", "side": "left", "label": tomllib.loads(file.read_text())["title"],
+                       "opens": plain(file)} for file in sorted(ROWS.glob("*.toml"))], False)
+
+
+def places_of(extras, subrow):
     lefts = [extra.get("side", "right" if extra["icon"] == "custom" else "left") == "left" for extra in extras]
     left, right = 278 if subrow else 194, WIDTH - lefts.count(False) * 190 + 8
     places = []
@@ -169,11 +172,12 @@ def draw(fnstrip, theme, files, wanted, temporary):
     if result.returncode or problems:
         sys.exit("\n".join(["make_row_pictures: the preview says:", *problems]))
     drawn = Image.open(picture).convert("RGB")
-    # The preview has the three rows everyone has first.
-    assert drawn.height == PITCH * (3 + len(files)) - (PITCH - HEIGHT), (drawn.height, files)
-    first = 3 + len(files) - len(wanted)
-    return {plain(file): drawn.crop((0, place * PITCH, WIDTH, place * PITCH + HEIGHT))
-            for place, file in enumerate(wanted, first)}
+    # The preview has the three rows everyone has first, and the menu.
+    assert drawn.height == PITCH * (4 + len(files)) - (PITCH - HEIGHT), (drawn.height, files)
+    first = 4 + len(files) - len(wanted)
+    crop = lambda place: drawn.crop((0, place * PITCH, WIDTH, place * PITCH + HEIGHT))
+    menu = {"menu": crop(3)} if wanted is files else {}
+    return menu | {plain(file): crop(place) for place, file in enumerate(wanted, first)}
 
 
 def save(picture, name):
@@ -199,8 +203,9 @@ def main():
                 save(picture, name.replace("/", "-"))
         save(sheet, f"bar-{theme}")
     files = {plain(file): file for file in ROWS.rglob("*.toml")}
-    data = {name: {"title": tomllib.loads(files[name].read_text()).get("title", "Menu"), "y": HEIGHT * place,
-                   "buttons": buttons(files[name])} for place, name in enumerate(pictures)}
+    data = {name: {"title": "Menu" if name == "menu" else tomllib.loads(files[name].read_text())["title"],
+                   "y": HEIGHT * place, "buttons": menu_buttons() if name == "menu" else buttons(files[name])}
+            for place, name in enumerate(pictures)}
     for name, row in data.items():
         for button in row["buttons"]:
             assert button.get("opens", name) in data, (name, button)

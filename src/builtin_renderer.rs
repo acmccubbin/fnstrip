@@ -40,7 +40,7 @@ use crate::overlay_state::{OverlayState, OverlayWatcher};
 use crate::saver_choice::{self, Choice};
 use crate::saver_page::{SaverButton, SaverPage};
 use crate::stock_slice::{
-    FunctionKey, Layer, SliderKind, SliderSpot, StepDirection, StockAction, StockBar,
+    FunctionKey, Layer, Menu, SliderKind, SliderSpot, StepDirection, StockAction, StockBar,
     StockCapabilities, StockLevels,
 };
 use crate::theme::Theme;
@@ -99,21 +99,17 @@ const ENROLLMENT_PROGRESS_DURATION: Duration = Duration::from_millis(220);
 /// after it.
 const FN_TAP_MAX: Duration = Duration::from_millis(300);
 const FN_DOUBLE_TAP_GAP: Duration = Duration::from_millis(300);
-/// Holding the second press of a double-tap this long shows the menu of rows, if there is one:
+/// Holding the second press of a double-tap this long shows the menu of rows:
 /// longer than any tap, so a plain double-tap never flashes it.
 const FN_MENU_HOLD: Duration = Duration::from_millis(350);
-/// The About page ignores touches for this long after it opens, so the finger that opened it
-/// (with Esc, right where Done is) doesn't press anything...
-const ABOUT_PAUSE: Duration = Duration::from_millis(1_500);
-/// ...and for this long after an ignored finger lifts, since a lifting finger can bounce.
-const ABOUT_LIFT_PAUSE: Duration = Duration::from_millis(700);
-/// Between the About and the Screensaver page, and back from a screensaver, a tap is over or
-/// nearly so, and only a bounce is to be ignored.
+/// How to add rows, which the menu links to while there are none.
+const ADD_ROWS_PAGE: &str = "https://www.mccubbin.info/fnstrip/#add-rows";
+/// The About page ignores touches for this long after it opens by itself (the config changed), as a
+/// finger may just be on its way to something else.
+const ABOUT_PAUSE: Duration = Duration::from_millis(700);
+/// When a tap opened a page, or ended a screensaver, it's over or nearly so, and only a bounce is
+/// to be ignored.
 const PAGE_PAUSE: Duration = Duration::from_millis(150);
-/// Holding Esc this long opens the About page instead of sending Esc.
-const ESC_HOLD: Duration = Duration::from_secs(3);
-/// When the Esc plate starts filling towards [`ESC_HOLD`].
-const ESC_FILL_AFTER: Duration = Duration::from_millis(300);
 /// Live extras faces (camera picture, mic spectrum) redraw at most this often (~25 fps:
 /// enough to show they're working).
 const LIVE_FACE_INTERVAL: Duration = Duration::from_millis(40);
@@ -208,10 +204,7 @@ pub fn run_forever(provider_path: Option<&Path>) -> ! {
         theme: config.theme,
         fahrenheit: config.fahrenheit,
     };
-    let rows: Vec<(String, Extras)> = config
-        .all_rows()
-        .map(|(name, extras)| (name.to_owned(), Extras::start(name, extras.to_vec())))
-        .collect();
+    let rows = start_rows(&config);
     let at_login = config.all_rows().flat_map(|(_, extras)| extras);
     crate::extras::run_at_login(
         at_login
@@ -443,6 +436,19 @@ fn restart(crashes: Option<&str>) {
     );
 }
 
+/// Every row of extras buttons, and after them the menu.
+fn start_rows(config: &Config) -> Vec<(String, Extras)> {
+    config
+        .all_rows()
+        .map(|(name, extras)| (name.to_owned(), extras.to_vec()))
+        .chain([(config.menu_name().to_owned(), config.menu_buttons())])
+        .map(|(name, extras)| {
+            let started = Extras::start(&name, extras);
+            (name, started)
+        })
+        .collect()
+}
+
 /// The threads that know about the desktop, which outlive a connection to the hardware.
 struct Watchers {
     lock: Option<Arc<LockWatch>>,
@@ -476,7 +482,7 @@ fn run_once(
     session.set_theme(settings.theme);
     session.running_config = Some(config.clone());
     session.set_rows(rows, settings.fahrenheit);
-    session.input.fn_taps.menu = config.menu_index();
+    session.set_menu(config);
     session.media = media.cloned();
     session.max_buffers = ack.max_buffers;
     session.lock.clone_from(&watchers.lock);
@@ -780,6 +786,8 @@ const fn blocked_while_locked(action: StockAction) -> bool {
     match action {
         StockAction::Extra(_)
         | StockAction::Back
+        | StockAction::About
+        | StockAction::AddRows
         | StockAction::MediaPrevious
         | StockAction::MediaPlayPause
         | StockAction::MediaNext => true,
@@ -1361,7 +1369,6 @@ impl RendererSession {
         }
         let outcome = self.input.ingest_at(&frame, self.overlay_state, self.now)?;
         self.sync_row();
-        self.take_about_requests();
         Ok(outcome)
     }
 
@@ -1435,23 +1442,7 @@ impl RendererSession {
         }
     }
 
-    /// Opens the About page once Esc has been held long enough, and keeps the Esc plate's
-    /// fill moving meanwhile.
-    fn take_about_requests(&mut self) {
-        if self.locked {
-            // Just an Esc key, however long it's held.
-            self.input.esc_held_since = None;
-            return;
-        }
-        if self.input.take_esc_hold(self.now) {
-            // The Esc touch ends here: no Esc when the finger lifts.
-            self.input.cancel_touches();
-            self.open_about();
-        } else if self.input.esc_hold_progress(self.now).is_some() {
-            self.dirty = true;
-        }
-    }
-
+    /// Shows the About page, for a tap on something that opens it.
     fn open_about(&mut self) {
         if self.locked || self.display_off || self.overlay_state.is_some() {
             return;
@@ -1461,7 +1452,7 @@ impl RendererSession {
         self.opening = None;
         self.about = Some(self.about_page());
         self.about_touch = None;
-        self.about_ready_at = self.now.saturating_add(ABOUT_PAUSE);
+        self.about_ready_at = self.now.saturating_add(PAGE_PAUSE);
         self.dirty = true;
     }
 
@@ -1482,6 +1473,7 @@ impl RendererSession {
         // Whatever the finger was doing on the bar ends here.
         self.input.cancel_touches();
         self.open_about();
+        self.about_ready_at = self.now.saturating_add(ABOUT_PAUSE);
     }
 
     fn close_about(&mut self) {
@@ -1516,11 +1508,7 @@ impl RendererSession {
             self.about_input(touch);
         } else if touch.is_none() {
             self.input.wait_for_touch_release = false;
-            let settled = self.now.saturating_add(if self.saver_page.is_some() {
-                PAGE_PAUSE
-            } else {
-                ABOUT_LIFT_PAUSE
-            });
+            let settled = self.now.saturating_add(PAGE_PAUSE);
             self.about_ready_at = self.about_ready_at.max(settled);
         }
     }
@@ -1651,7 +1639,6 @@ impl RendererSession {
                 self.close_about();
                 if self.saver_from_about {
                     self.open_about();
-                    self.about_ready_at = self.now.saturating_add(PAGE_PAUSE);
                 }
                 return;
             }
@@ -1962,13 +1949,11 @@ impl RendererSession {
                 dispatch_desktop(provider, DesktopAction::MediaNext);
                 Ok(())
             }
-            StockAction::Extra(index) => {
-                self.tap_extra(usize::from(index));
-                Ok(())
-            }
-            StockAction::Back => {
-                self.input.fn_taps.row = self.input.fn_taps.parent(self.row);
-                self.sync_row();
+            StockAction::Extra(_)
+            | StockAction::Back
+            | StockAction::About
+            | StockAction::AddRows => {
+                self.row_action(action);
                 Ok(())
             }
             StockAction::SetLevel(SliderKind::Volume, value) => {
@@ -2328,13 +2313,6 @@ impl RendererSession {
             self.render_rows(layer, levels, self.input.pressed())?;
         }
         let mut frame = xrgb_frame(self.dimensions, self.stride, self.frame.as_mut_slice())?;
-        if self.overlay_visual_state.is_none()
-            && let Some(progress) = self.input.esc_hold_progress(self.now)
-        {
-            self.stock
-                .draw_escape_hold(&mut frame, progress)
-                .map_err(|_| BuiltinRendererError::Frame)?;
-        }
         if self.overlay_opacity > 0 {
             // Locked, the prompt only takes the end by the sensor, where the volume was.
             let left = if layer == Layer::Locked {
@@ -2454,22 +2432,51 @@ impl RendererSession {
             .iter()
             .map(|row| position(row.name.rsplit_once('/')?.0))
             .collect();
-        self.input.fn_taps.rows = parents.iter().filter(|parent| parent.is_none()).count();
         self.input.fn_taps.parents = parents;
         self.stock = self.with_row(self.stock);
         self.input.switch_stock(self.stock);
         self.dirty = true;
     }
 
+    /// Which row a double-tap shows, and which is the menu: the last (see [`start_rows`]).
+    fn set_menu(&mut self, config: &Config) {
+        self.input.fn_taps.double_tap = config.double_tap_index();
+        self.input.fn_taps.menu = self.rows.len().checked_sub(1);
+    }
+
     /// `stock` with the current row's buttons (their layout comes from their icons and
     /// sides).
     fn with_row(&self, stock: StockBar) -> StockBar {
+        let menu = |row: &ExtrasRow| {
+            if self.input.fn_taps.menu != Some(self.row) {
+                Menu::No
+            } else if row.extras.buttons().is_empty() {
+                Menu::Empty
+            } else {
+                Menu::Rows
+            }
+        };
         match self.rows.get(self.row) {
             Some(row) => stock
+                .with_menu(menu(row))
                 .with_extras(row.extras.icons())
                 .with_sides(row.extras.sides())
                 .with_back(self.input.fn_taps.parent(self.row).is_some()),
             None => stock,
+        }
+    }
+
+    /// A tap on something that only a row of extras buttons has.
+    fn row_action(&mut self, action: StockAction) {
+        match action {
+            StockAction::Extra(index) => self.tap_extra(usize::from(index)),
+            StockAction::Back => {
+                self.input.fn_taps.row = self.input.fn_taps.parent(self.row);
+                self.sync_row();
+            }
+            StockAction::About => self.open_about(),
+            StockAction::AddRows => crate::browser::open(ADD_ROWS_PAGE),
+            _ => {}
         }
     }
 
@@ -2485,6 +2492,9 @@ impl RendererSession {
         };
         if let Some(target) = self.rows.iter().position(|row| row.name == name) {
             self.input.fn_taps.row = Some(target);
+            self.sync_row();
+        } else if name == crate::config::MENU_ROW {
+            self.input.fn_taps.row = self.input.fn_taps.menu;
             self.sync_row();
         } else if name == crate::config::SAVER_ROW {
             self.open_saver_page(false);
@@ -2658,8 +2668,6 @@ impl RendererSession {
         } else {
             self.saver.rest();
         }
-        // Esc held long enough opens the About page, with no new input.
-        self.take_about_requests();
         self.advance_menu();
         self.advance_activity();
         // Once the bar shows: a changed config file waits until then.
@@ -2767,7 +2775,6 @@ impl RendererSession {
             && self.opening.is_none()
             && self.input.is_idle()
             && self.input.repeat.is_none()
-            && self.input.esc_held_since.is_none()
             // Held, it may show the menu.
             && !self.input.fn_pressed
             && self.overlay_opacity == self.overlay_target_opacity
@@ -3027,8 +3034,6 @@ struct InputInterpreter {
     repeat: Option<RepeatState>,
     suppress_tap: Option<StockAction>,
     slider: Option<SliderTouch>,
-    /// When Esc was pressed (session time), while it's held.
-    esc_held_since: Option<Duration>,
     /// Only the locked bar shows (and the F-keys while Fn is held).
     locked: bool,
 }
@@ -3068,7 +3073,6 @@ impl InputInterpreter {
             repeat: None,
             suppress_tap: None,
             slider: None,
-            esc_held_since: None,
             locked: false,
         })
     }
@@ -3179,28 +3183,6 @@ impl InputInterpreter {
             && (!self.locked || contact.x() >= f64::from(self.stock.lock_right()))
     }
 
-    /// How far a held Esc is towards the About page, as of session time `now`, in
-    /// thousandths: `None` while Esc isn't held, or for its first [`ESC_FILL_AFTER`] (a
-    /// tap doesn't flash).
-    fn esc_hold_progress(&self, now: Duration) -> Option<u32> {
-        let held = now.saturating_sub(self.esc_held_since?);
-        let filling = held.checked_sub(ESC_FILL_AFTER)?;
-        let span = ESC_HOLD.saturating_sub(ESC_FILL_AFTER).as_millis().max(1);
-        u32::try_from((filling.as_millis() * 1_000 / span).min(1_000)).ok()
-    }
-
-    /// True once when Esc has been held for [`ESC_HOLD`] (the About page), as of session
-    /// time `now`.
-    fn take_esc_hold(&mut self, now: Duration) -> bool {
-        let held = self
-            .esc_held_since
-            .is_some_and(|since| now.saturating_sub(since) >= ESC_HOLD);
-        if held {
-            self.esc_held_since = None;
-        }
-        held
-    }
-
     const fn pressed(&self) -> Option<StockAction> {
         self.pressed
     }
@@ -3299,11 +3281,6 @@ impl InputInterpreter {
                 });
         }
         self.pressed = pressed;
-        // Holding Esc, on any row, opens the About page (see `take_esc_hold`).
-        self.esc_held_since = match pressed {
-            Some(StockAction::Escape) => self.esc_held_since.or(Some(now)),
-            _ => None,
-        };
         let gestures = self
             .gestures
             .ingest_frame(Duration::from_nanos(frame.monotonic_ns), &contacts)
@@ -3387,7 +3364,6 @@ impl InputInterpreter {
 
     fn cancel_touches(&mut self) {
         self.slider = None;
-        self.esc_held_since = None;
         self.wait_for_touch_release |= !self.gestures.is_idle();
         self.gestures.cancel_all();
         self.pressed = None;
@@ -3396,8 +3372,7 @@ impl InputInterpreter {
 }
 
 /// Recognises Fn taps, using the hardware's input timestamps: a double-tap shows the extras
-/// row, or from one row of extras, the next (after the last, the first). With a menu of rows,
-/// a double-tap always shows the first, and holding it shows the menu, which stays.
+/// row (or the one `double_tap` names), and holding it the menu, which stays.
 /// One tap goes up from a subrow, and leaves any other row.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct FnTaps {
@@ -3412,8 +3387,8 @@ struct FnTaps {
     row: Option<usize>,
     /// The row that showed before the latest first tap.
     left: Option<usize>,
-    /// How many rows there are, not counting subrows, which come after them.
-    rows: usize,
+    /// The row that a double-tap shows.
+    double_tap: usize,
     /// For each row and subrow, the row it's a subrow of.
     parents: Vec<Option<usize>>,
     /// The row that's a menu of the others, if there is one.
@@ -3434,15 +3409,6 @@ impl FnTaps {
     /// The row that `row` is a subrow of.
     fn parent(&self, row: usize) -> Option<usize> {
         self.parents.get(row).copied().flatten()
-    }
-
-    /// The row a double-tap shows: from none, the first; then the next one, around. With a
-    /// menu to choose from, always the first.
-    fn next(&self) -> usize {
-        match self.left.map(|left| self.parent(left).unwrap_or(left)) {
-            Some(left) if self.menu.is_none() && left + 1 < self.rows => left + 1,
-            _ => 0,
-        }
     }
 
     /// Called often, at session time `now`: shows the menu once the second press of a
@@ -3473,7 +3439,7 @@ impl FnTaps {
                 self.taps_before_press = if chained { self.taps } else { 0 };
                 // Every second tap of a quick series completes a double-tap.
                 if self.taps_before_press % 2 == 1 {
-                    self.row = Some(self.next());
+                    self.row = Some(self.double_tap);
                 } else {
                     self.left = self.row.take();
                 }
@@ -3544,6 +3510,8 @@ const fn action_key(action: StockAction) -> Option<KeyCode> {
         | StockAction::MediaNext
         | StockAction::Extra(_)
         | StockAction::Back
+        | StockAction::About
+        | StockAction::AddRows
         | StockAction::SetLevel(..) => return None,
     })
 }
@@ -3551,6 +3519,8 @@ const fn action_key(action: StockAction) -> Option<KeyCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::config::{RowConfig, RowSettings};
 
     mod display_power;
     mod locked;
@@ -4422,42 +4392,25 @@ mod tests {
     }
 
     #[test]
-    fn each_double_tap_shows_the_next_row() {
+    fn a_double_tap_always_shows_the_same_row() {
         let ms = Duration::from_millis;
-        let mut taps = FnTaps {
-            rows: 3,
-            ..FnTaps::default()
-        };
-        let mut at = 0;
-        let mut double_tap = |taps: &mut FnTaps| {
-            at += 1_000;
-            for (offset, down) in [(0, true), (80, false), (200, true), (280, false)] {
-                taps.observe(ms(at + offset), !down, down, false);
+        for wanted in [0, 2] {
+            let mut taps = FnTaps {
+                double_tap: wanted,
+                ..FnTaps::default()
+            };
+            for (at, row) in (1..).zip([None, Some(0), Some(1), Some(2)]) {
+                taps.row = row;
+                for (offset, down) in [(0, true), (80, false), (200, true), (280, false)] {
+                    taps.observe(ms(at * 1_000 + offset), !down, down, false);
+                }
+                assert_eq!(taps.row, Some(wanted), "from {row:?}");
             }
-            taps.row
-        };
-        let shown: Vec<_> = (0..4).map(|_| double_tap(&mut taps)).collect();
-        assert_eq!(shown, [Some(0), Some(1), Some(2), Some(0)]);
-        // A row a button opened: on from there.
-        taps.row = Some(1);
-        assert_eq!(double_tap(&mut taps), Some(2));
-        // With a menu to choose from: always the first row.
-        taps.menu = Some(1);
-        for row in [None, Some(0), Some(1), Some(2)] {
-            taps.row = row;
-            assert_eq!(double_tap(&mut taps), Some(0), "from {row:?}");
+            // A single press leaves.
+            taps.observe(ms(50_000), false, true, false);
+            taps.observe(ms(50_080), true, false, false);
+            assert_eq!(taps.row, None);
         }
-        taps.menu = None;
-        taps.row = Some(1);
-        // A single press leaves, and the next double-tap starts at the first row.
-        taps.observe(ms(50_000), false, true, false);
-        taps.observe(ms(50_080), true, false, false);
-        assert_eq!(taps.row, None);
-        at = 60_000;
-        taps.observe(ms(at), false, true, false);
-        taps.observe(ms(at + 80), true, false, false);
-        taps.observe(ms(at + 200), false, true, false);
-        assert_eq!(taps.row, Some(0));
     }
 
     /// A session with a main row, a menu, and rows `a` and `b`.
@@ -4573,6 +4526,133 @@ mod tests {
         assert_eq!(row(&session), None);
     }
 
+    /// A session with this config's rows, as `run_once` has it.
+    fn session_of(config: &Config) -> RendererSession {
+        let mut session = RendererSession::new(
+            DisplayDimensions::new(2_170, 60).expect("bar size"),
+            RequestIds { next: 2 },
+            StockCapabilities::default(),
+        )
+        .unwrap();
+        session.set_rows(&start_rows(config), false);
+        session.set_menu(config);
+        session
+    }
+
+    /// Double-taps Fn from `start` ms and holds it until 900 ms later.
+    fn double_tap_and_hold(session: &mut RendererSession, start: u64) {
+        let events = [
+            (0, true),
+            (80, false),
+            (200, true),
+            (600, true),
+            (900, false),
+        ];
+        play(session, &events.map(|(ms, down)| (start + ms, down, None)));
+    }
+
+    #[test]
+    fn every_config_has_a_menu_with_an_about_button() {
+        // As installed: no rows, so a tip and About.
+        let config = Config::default_config();
+        let mut session = session_of(&config);
+        double_tap_and_hold(&mut session, 1_000);
+        assert_eq!((session.input.fn_taps.row, session.row), (Some(1), 1));
+        assert!(session.stock.tip_bounds().is_some());
+        let about = session.stock.about_bounds().expect("About");
+        let about = about.x + about.width / 2;
+        play(
+            &mut session,
+            &[(3_000, false, Some(about)), (3_080, false, None)],
+        );
+        assert!(session.about.is_some());
+        // Its buttons work at once, and "done" goes back to the menu.
+        session.now = Duration::from_millis(3_300);
+        session.about_touched(Some(40.0));
+        session.about_touched(None);
+        assert!(session.about.is_none());
+        assert_eq!(session.input.fn_taps.row, Some(1));
+        // A quick double-tap is still the extras row, each time, and it has no About button.
+        for start in [10_000, 20_000] {
+            let tap = [(0, true), (80, false), (200, true), (280, false)];
+            play(
+                &mut session,
+                &tap.map(|(ms, down)| (start + ms, down, None)),
+            );
+            assert_eq!((session.input.fn_taps.row, session.row), (Some(0), 0));
+            assert_eq!(session.stock.about_bounds(), None);
+        }
+        // Locked, there's no About page.
+        session.locked = true;
+        session
+            .dispatch(StockAction::About, &inert_connection(), None)
+            .unwrap();
+        assert!(session.about.is_none());
+    }
+
+    /// Double-taps Fn quickly at `start` ms.
+    fn double_tap(session: &mut RendererSession, start: u64) {
+        let events = [(0, true), (80, false), (200, true), (280, false)];
+        play(session, &events.map(|(ms, down)| (start + ms, down, None)));
+    }
+
+    /// `00-menu.toml` isn't needed since 0.8.0, but a setup that has one works as it did.
+    #[test]
+    fn a_setup_of_0_6_0_with_a_menu_file_works_as_it_did() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/configs/v0.6.0/config.toml");
+        let (config, problems) = Config::read_from(&file);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(config.menu_file.is_some());
+        let mut session = session_of(&config);
+        assert_eq!(session.rows.len(), 4, "one menu, not two");
+        // Quick double-taps: always the extras row.
+        for start in [1_000, 10_000] {
+            double_tap(&mut session, start);
+            assert_eq!(session.row, 0);
+        }
+        // Held: the menu, now with an About button.
+        double_tap_and_hold(&mut session, 20_000);
+        assert_eq!(session.rows[session.row].name, "menu");
+        assert!(session.stock.extra_bounds(0).is_some());
+        assert!(session.stock.about_bounds().is_some());
+    }
+
+    #[test]
+    fn double_tap_names_the_row_it_shows_and_the_menu_has_the_others() {
+        let row = |name: &str| RowConfig {
+            file: format!("{name}.toml").into(),
+            name: name.to_owned(),
+            settings: RowSettings::default(),
+            extras: Config::default_config().extras,
+        };
+        let (mut config, problems) = Config::parse(
+            "double_tap = \"b\"\n[[extras]]\nicon = \"cpu\"\nside = \"left\"\nopens = \"menu\"\n",
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        config.rows = vec![row("a"), row("b")];
+        let mut session = session_of(&config);
+        for start in [1_000, 10_000] {
+            double_tap(&mut session, start);
+            assert_eq!((session.input.fn_taps.row, session.row), (Some(2), 2));
+        }
+        double_tap_and_hold(&mut session, 20_000);
+        assert_eq!(session.row, 3, "the menu");
+        assert!(session.stock.about_bounds().is_some() && session.stock.tip_bounds().is_none());
+        // The extras row has the place of `b`, and a button there opens the menu by its name.
+        let second = session.stock.extra_bounds(1).expect("a button").x + 40;
+        play(
+            &mut session,
+            &[(30_000, false, Some(second)), (30_080, false, None)],
+        );
+        assert_eq!(session.row, 0);
+        let first = session.stock.extra_bounds(0).expect("a button").x + 40;
+        play(
+            &mut session,
+            &[(31_000, false, Some(first)), (31_080, false, None)],
+        );
+        assert_eq!(session.row, 3);
+    }
+
     #[test]
     fn a_press_of_fn_goes_up_from_a_subrow_and_then_leaves() {
         let mut session = menu_session();
@@ -4622,14 +4702,6 @@ mod tests {
         assert_eq!(row(&session), Some(1), "the menu");
         play(&mut session, &[(32_000, false, None)]);
         assert_eq!(row(&session), Some(1), "it stays");
-        // Without a menu, the next row is the one after its parent; subrows never come up.
-        session.input.fn_taps.menu = None;
-        for (start, left, next) in [(40_000, 4, 0), (50_000, 3, 0), (60_000, 2, 3)] {
-            session.input.fn_taps.row = Some(left);
-            play(&mut session, &tap(start));
-            play(&mut session, &[(start + 280, false, None)]);
-            assert_eq!(row(&session), Some(next), "after {left}");
-        }
     }
 
     #[test]
@@ -4663,85 +4735,20 @@ mod tests {
         assert_eq!(session.levels.extras_live, 0b11);
     }
 
+    /// Up to 0.7.0, holding Esc for 3 seconds opened the About page.
     #[test]
-    fn holding_esc_on_any_row_opens_the_about_page_instead_of_esc() {
-        const MS: u64 = 1_000_000;
-        let at = Duration::from_millis;
-        // The controls row, the F-key row (Fn held), and the extras row (double-tap Fn).
-        for row in [Layer::Controls, Layer::Function, Layer::Extras] {
-            let mut interpreter = new_interpreter();
-            let fn_down = row == Layer::Function;
-            if row == Layer::Function {
-                interpreter
-                    .ingest(&raw_input(10 * MS, true, Vec::new()), None)
-                    .expect("fn frame");
-            }
-            if row == Layer::Extras {
-                for (ms, down) in [(10, true), (100, false), (200, true), (300, false)] {
-                    interpreter
-                        .ingest(&raw_input(ms * MS, down, Vec::new()), None)
-                        .expect("fn frame");
-                }
-            }
-            let press = |interpreter: &mut InputInterpreter, ms: u64, touching: bool| {
-                let contacts = if touching {
-                    vec![contact(1, 4, 8)]
-                } else {
-                    Vec::new()
-                };
-                interpreter
-                    .ingest_at(&raw_input(ms * MS, fn_down, contacts), None, at(ms))
-                    .expect("Esc frame")
-            };
-            assert_eq!(interpreter.layer(), row);
-            // A quick tap is still Esc, with no fill.
-            press(&mut interpreter, 1_000, true);
-            assert_eq!(interpreter.esc_hold_progress(at(1_100)), None);
-            let tap = press(&mut interpreter, 1_100, false);
-            assert_eq!(tap.actions, [StockAction::Escape], "{row:?}");
-            // Held: the fill starts after ESC_FILL_AFTER, About comes at ESC_HOLD, once.
-            press(&mut interpreter, 2_000, true);
-            assert_eq!(interpreter.esc_hold_progress(at(2_200)), None);
-            let half = interpreter.esc_hold_progress(at(3_650)).expect("filling");
-            assert!((480..=520).contains(&half), "{half}");
-            assert!(!interpreter.take_esc_hold(at(4_900)));
-            assert!(interpreter.take_esc_hold(at(5_000)), "{row:?}");
-            assert!(!interpreter.take_esc_hold(at(5_100)), "once");
-            // The session cancels the touch, so lifting the finger sends no Esc.
-            interpreter.cancel_touches();
-            assert_eq!(interpreter.esc_hold_progress(at(5_100)), None);
-            let release = press(&mut interpreter, 5_200, false);
-            assert!(release.actions.is_empty(), "{:?}", release.actions);
-        }
-    }
-
-    #[test]
-    fn a_held_esc_fills_its_plate_in_the_theme() {
-        let mut session = RendererSession::new(
-            DisplayDimensions::new(2_170, 60).expect("bar size"),
-            RequestIds { next: 2 },
-            StockCapabilities::default(),
-        )
-        .expect("renderer session");
-        let plate = session.stock.escape_plate();
-        // Left of the "esc" label, near the bottom (filled first).
-        let x = plate.x + plate.width / 8;
-        #[allow(clippy::cast_possible_truncation)]
-        let pixel = |session: &mut RendererSession| {
-            let at = (50 * session.stride + x * 4) as usize;
-            session.frame.as_mut_slice()[at..at + 3].to_vec()
-        };
-        session
-            .observe_input(raw_input(1, false, vec![contact(1, x, 30)]))
-            .expect("Esc press");
-        session.render().expect("pressed");
-        let pressed = pixel(&mut session);
-        session.now = Duration::from_secs(2);
-        session.render().expect("filling");
-        let filling = pixel(&mut session);
-        assert_ne!(pressed, filling, "the bottom of the plate is filled by now");
-        // The default theme's slider fill (110), two fifths of the way to its label (242).
-        assert_eq!(filling, [162, 162, 162]);
+    fn esc_is_only_esc_however_long_its_held() {
+        let mut session = session_of(&Config::default_config());
+        let held = [(1_000, false, Some(80)), (5_000, false, Some(80))];
+        play(&mut session, &held);
+        session.now = Duration::from_millis(9_000);
+        session.render().expect("a frame");
+        assert!(session.about.is_none() && session.saver_page.is_none());
+        let outcome = session
+            .observe_input(raw_input(9_000_000_000, false, Vec::new()))
+            .expect("release");
+        assert_eq!(outcome.actions, [StockAction::Escape]);
+        assert!(session.about.is_none());
     }
 
     /// A full-size session showing the About page.
@@ -4919,66 +4926,31 @@ mod tests {
     }
 
     #[test]
-    fn the_finger_that_opened_the_about_page_presses_nothing_on_it() {
+    fn an_about_page_that_opens_by_itself_ignores_a_finger_on_its_way() {
         let mut session = about_session();
-        session.about = None;
-        let mut sequence = 0;
-        // Sends each touch (true: a finger where Esc and Done are) at its time in ms.
-        let mut send = |session: &mut RendererSession, touches: &[(u64, bool)]| {
+        session.about_ready_at = ABOUT_PAUSE; // as `config_changed` has it
+        // A finger where Done is, at each time in ms.
+        let mut send = |touches: &[(u64, bool)]| {
             for &(at, down) in touches {
-                sequence += 1;
                 session.now = Duration::from_millis(at);
-                let contacts = if down {
-                    vec![contact(1, 80, 30)]
-                } else {
-                    Vec::new()
-                };
+                let contacts = down.then(|| contact(1, 80, 30)).into_iter().collect();
                 session
-                    .observe_input(raw_input(sequence, false, contacts))
+                    .observe_input(raw_input(at + 1, false, contacts))
                     .expect("input");
             }
+            session.about.is_some()
         };
-        // Held 3 s, and on for a while; lifted, with a bounce.
-        send(&mut session, &[(0, true), (1_500, true), (3_000, true)]);
-        assert!(session.about.is_some(), "opened");
-        send(
-            &mut session,
-            &[(3_020, true), (3_040, true), (3_300, false)],
-        );
-        assert!(session.about.is_some(), "lifted");
-        send(&mut session, &[(3_350, true), (3_380, false)]);
-        assert!(session.about.is_some(), "bounced");
-        // A press that starts in the pause doesn't count when it ends after it either.
-        send(
-            &mut session,
-            &[(4_400, true), (4_900, true), (5_000, false)],
-        );
-        assert!(session.about.is_some(), "too early");
+        // Down too early, even if it lifts later; then a bounce.
+        assert!(send(&[(100, true), (1_000, true), (1_100, false)]));
+        assert!(send(&[(1_150, true), (1_180, false)]));
         // Then Done works.
-        send(&mut session, &[(6_000, true), (6_100, false)]);
-        assert!(session.about.is_none(), "done");
-        // Held well past the pause: lifting still presses nothing.
-        send(
-            &mut session,
-            &[(10_000, true), (13_000, true), (13_020, true)],
-        );
-        assert!(session.about.is_some());
-        send(
-            &mut session,
-            &[
-                (16_000, true),
-                (16_020, false),
-                (16_060, true),
-                (16_090, false),
-            ],
-        );
-        assert!(session.about.is_some(), "a long hold");
+        assert!(!send(&[(1_500, true), (1_580, false)]));
     }
 
     #[test]
     fn about_page_takes_the_touches_and_a_new_fn_press_closes_it() {
         let mut session = about_session();
-        session.now = ABOUT_PAUSE;
+        session.now = PAGE_PAUSE;
         session.render().expect("About frame");
         let done = about_button_x(&session, AboutButton::Done);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

@@ -1,0 +1,6 @@
+# Every setting that was new in fnstrip 0.8.0. Never edit: see ../README.md.
+double_tap = "more"
+
+[[extras]]
+icon = "cpu"
+opens = "menu"

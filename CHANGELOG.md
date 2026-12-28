@@ -10,6 +10,41 @@ ever added; if one is ever renamed, the old name keeps working for a while, and 
 notes here say so. New features come with new settings, which do nothing until you use them. The tests
 load the configs of past releases, to keep it that way.
 
+## [0.8.0] - 2026-12-28
+
+One menu for everything, always in the same place: double-tap Fn and hold. Existing setups keep working
+with nothing to change.
+
+### Added
+
+- **The menu is always there,** with a button for each of your rows, and **About** at the right end. If you have
+  no rows yet, it says how to add some, and a tap on that opens the instructions. `fnstrip --preview` draws it too.
+- **Choose what a quick double-tap shows:** `double_tap = "music"` in `config.toml` names the row. The default is
+  `"main"`, your extras row, as before. The menu has all the others.
+- `opens = "menu"` on a button always works.
+
+### Changed
+
+- **Quick double-taps no longer go from row to row.** They only did if you had rows but no `00-menu.toml`.
+  Hold the double-tap instead, for the menu.
+- The About page takes a tap as soon as it opens. It used to ignore the first second and a half.
+
+### Removed
+
+- **Holding Esc for 3 seconds no longer opens the About page.** It's in the menu now, and Esc is only ever Esc. Some
+  later MacBook Pros (the 16" from 2019 and the 13" from 2020) have a real Esc key beside a shorter bar. fnstrip
+  doesn't run on those: they have a T2 or Apple chip, not a T1. But we'd like it to run on the T2 ones one day, so
+  nothing should depend on Esc being on the bar.
+- `00-menu.toml` is gone from the examples, as the menu no longer needs it. If you have one, nothing changes for you,
+  and you can delete it.
+
+### Fixed
+
+- A row with a blank `title` had a blank button in the menu; it now has its file's name. `{` and `}` in a name are shown
+  as brackets, instead of being taken for a value.
+- Control characters in a file's name no longer reach the terminal from `--check`.
+- A config or row file over 1 MB, which can't be a real one, is skipped instead of being read whole.
+
 ## [0.7.0] - 2026-12-28
 
 ### Security
@@ -337,7 +372,8 @@ every 30 seconds. The `net` meter never counts the T1's own link to the Mac.
 - fnstrip carries a modified copy of T1Bridge's renderer, so T1Bridge fixes to it need merging
   by hand.
 
-[Unreleased]: https://github.com/acmccubbin/fnstrip/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/acmccubbin/fnstrip/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/acmccubbin/fnstrip/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/acmccubbin/fnstrip/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/acmccubbin/fnstrip/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/acmccubbin/fnstrip/compare/v0.4.2...v0.5.0

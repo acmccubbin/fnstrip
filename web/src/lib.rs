@@ -37,8 +37,6 @@ struct Page {
     extras: Vec<ExtraIcon>,
     levels: StockLevels,
     pressed: Option<StockAction>,
-    /// Esc held towards the About page: how full its plate is, in thousandths.
-    esc_hold: Option<u32>,
     /// One meter per meter icon (and the VPN), by `ExtraIcon::NAMES` index, fed by the page.
     meters: Vec<Option<Meter>>,
     /// Whether the battery is on power (for its lit look).
@@ -63,7 +61,6 @@ thread_local! {
         extras: Vec::new(),
         levels: StockLevels::default(),
         pressed: None,
-        esc_hold: None,
         meters: (0..ExtraIcon::NAMES.len())
             .map(|index| icon_at(index).and_then(|icon| Meter::new(icon, None, PLATE)))
             .collect(),
@@ -330,24 +327,12 @@ pub extern "C" fn row(layer: u32) -> *const u8 {
             );
             draw(&mut page.row, |frame| bar.render_live_media(frame, pressed));
         }
-        if let Some(per_mille) = page.esc_hold {
-            draw(&mut page.row, |frame| {
-                bar.draw_escape_hold(frame, per_mille)
-            });
-        }
         to_rgba(&page.row, &mut page.out);
         page.out.as_ptr()
     })
 }
 
-/// Esc held towards the About page: `held` 1 and its plate `per_mille` full, for the next
-/// `row`s; `held` 0: not held.
-#[unsafe(no_mangle)]
-pub extern "C" fn esc_hold(held: u32, per_mille: u32) {
-    PAGE.with_borrow_mut(|page| page.esc_hold = (held != 0).then_some(per_mille));
-}
-
-// ---- The About page (hold Esc for 3 seconds): the renderer's own --------------------------
+// ---- The About page: the renderer's own ---------------------------------------------------
 
 const ABOUT_BUTTONS: [AboutButton; 4] = [
     AboutButton::Done,

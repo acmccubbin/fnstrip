@@ -16,7 +16,7 @@
 use std::env;
 use std::fmt;
 use std::fs;
-use std::io;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
 use crate::stock_slice::{ExtraIcon, MAX_EXTRAS};
@@ -30,6 +30,8 @@ pub const DEFAULT_CONFIG: &str = include_str!("../config/default.toml");
 pub struct Config {
     /// Esc + F1–F12 show with Fn up, instead of the controls (`default_row = "function"`).
     pub function_row_first: bool,
+    /// The row that a double-tap of Fn shows, by name (`double_tap`).
+    pub double_tap: String,
     /// The light show when the renderer starts (`startup_animation = "on"`, the default).
     pub startup_animation: bool,
     /// Buttons of the extras row (double-tap Fn), left to right.
@@ -57,6 +59,9 @@ pub struct Config {
     pub touch_activity: TouchActivity,
     /// The locked bar's clock, in `date`'s format (`locked_clock`); empty: none.
     pub locked_clock: String,
+    /// An old file that made the menu (`menu = true`), and its name, which buttons may open. It
+    /// has no buttons of its own.
+    pub menu_file: Option<RowConfig>,
     /// Settings that only a file in `rows/` has.
     pub row: RowSettings,
 }
@@ -275,7 +280,8 @@ const DEFAULT_CLOCK: &str = "%H:%M";
 pub struct RowSettings {
     /// What a menu calls the row; by default its file's name.
     pub title: Option<String>,
-    /// The row is a menu: a button for each other file, which fnstrip fills in.
+    /// The file is a menu, which up to 0.7.0 was how to have one. fnstrip always has one now,
+    /// so the file does nothing (see [`Config::menu_file`]).
     pub menu: bool,
 }
 
@@ -302,8 +308,9 @@ impl RowConfig {
     /// `home-lights`).
     #[must_use]
     pub fn title(&self) -> String {
-        if let Some(title) = &self.settings.title {
-            return title.clone();
+        let title = self.settings.title.as_deref().unwrap_or_default();
+        if !title.trim().is_empty() {
+            return title.to_owned();
         }
         let name = self.name.rsplit('/').next().unwrap_or_default();
         let words = name.replace(['-', '_'], " ");
@@ -313,35 +320,45 @@ impl RowConfig {
             .map(|first| first.to_uppercase().chain(letters).collect())
             .unwrap_or_default()
     }
+}
 
-    /// The menu's button for this row.
-    fn menu_button(&self) -> ExtraConfig {
-        ExtraConfig {
-            icon: ExtraIcon::Custom,
-            command: String::new(),
-            opens: Some(self.name.clone()),
-            status: None,
-            interface: None,
-            right: false,
-            at_login: None,
-            custom: Some(CustomConfig {
-                source: CustomSource::None,
-                label: Some(self.title()),
-                image: None,
-                rows: Vec::new(),
-                warn: None,
-                alert: None,
-                stale: None,
-                every: None,
-            }),
-        }
+/// The menu's button for the row called `name`.
+fn menu_button(name: &str, title: &str) -> ExtraConfig {
+    // A name, not a template: nothing in it is a value to fill in. What's too long for the
+    // button is cut when it's drawn.
+    let label = title
+        .replace('{', "(")
+        .replace('}', ")")
+        .replace(|char: char| char.is_control() && char != '\n', " ");
+    ExtraConfig {
+        icon: ExtraIcon::Custom,
+        command: String::new(),
+        opens: Some(name.to_owned()),
+        status: None,
+        interface: None,
+        right: false,
+        at_login: None,
+        custom: Some(CustomConfig {
+            source: CustomSource::None,
+            label: Some(label),
+            image: None,
+            rows: Vec::new(),
+            warn: None,
+            alert: None,
+            stale: None,
+            every: None,
+        }),
     }
 }
 
 /// What `opens` calls the bar's Screensaver page, unless a row has that name.
 pub const SAVER_ROW: &str = "screensaver";
-/// What `opens` calls the row in `config.toml` itself.
+/// What `opens` calls the menu, unless a row has that name.
+pub const MENU_ROW: &str = "menu";
+/// What `opens` and `double_tap` call the row in `config.toml` itself.
 pub const MAIN_ROW: &str = "main";
+/// What the menu calls it.
+const MAIN_TITLE: &str = "Extras";
 
 /// Most rows read from one folder, besides the menu: as many as it has room for.
 pub const MAX_ROWS: usize = MAX_EXTRAS;
@@ -355,8 +372,31 @@ pub struct FileProblem {
 
 impl fmt::Display for FileProblem {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}: {}", self.path.display(), self.message)
+        let line = format!("{}: {}", self.path.display(), self.message);
+        formatter.write_str(&printable(&line))
     }
+}
+
+/// `text` for a terminal or the log: a file's name can hold control characters, which could
+/// move the cursor or change colours there.
+#[must_use]
+pub fn printable(text: &str) -> String {
+    text.replace(|char: char| char.is_control() && char != '\n', "?")
+}
+
+/// The largest config or row file that's read; the longest example is under 10 KB.
+const MAX_FILE: u64 = 1 << 20;
+
+/// A config or row file's text, or why not. A file far too large to be one isn't read whole.
+fn read_text(path: &Path) -> io::Result<String> {
+    let mut text = Vec::new();
+    fs::File::open(path)?
+        .take(MAX_FILE + 1)
+        .read_to_end(&mut text)?;
+    if text.len() as u64 > MAX_FILE {
+        return Err(io::Error::other("larger than 1 MB"));
+    }
+    String::from_utf8(text).map_err(|_| io::Error::other("not UTF-8 text"))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -451,6 +491,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             function_row_first: false,
+            double_tap: MAIN_ROW.to_owned(),
             startup_animation: true,
             extras: Vec::new(),
             rows: Vec::new(),
@@ -464,6 +505,7 @@ impl Default for Config {
             screensaver_colors: SaverColours::Own,
             screensaver_effects: Vec::new(),
             screensaver_status: None,
+            menu_file: None,
             row: RowSettings::default(),
         }
     }
@@ -491,7 +533,7 @@ impl Config {
         )
     }
 
-    fn read_from(path: &Path) -> (Self, Vec<FileProblem>) {
+    pub(crate) fn read_from(path: &Path) -> (Self, Vec<FileProblem>) {
         let mut problems = Vec::new();
         let mut problem = |path: &Path, message: String| {
             problems.push(FileProblem {
@@ -499,7 +541,7 @@ impl Config {
                 message,
             });
         };
-        let mut config = match fs::read_to_string(path) {
+        let mut config = match read_text(path) {
             Ok(text) => {
                 let (config, mistakes) = Self::parse(&text);
                 for mistake in mistakes {
@@ -543,7 +585,22 @@ impl Config {
                 });
             }
         }
-        config.fill_menu();
+        let known = config.double_tap == MAIN_ROW
+            || config
+                .siblings(None)
+                .any(|row| row.name == config.double_tap);
+        if !known {
+            let rows: Vec<&str> = config.siblings(None).map(|row| row.name.as_str()).collect();
+            problems.push(FileProblem {
+                path: path.to_owned(),
+                message: format!(
+                    "double_tap = \"{}\": no such row (there are: {}), so it shows the buttons in \
+                     config.toml",
+                    config.double_tap,
+                    [&[MAIN_ROW], &rows[..]].concat().join(", ")
+                ),
+            });
+        }
         problems.extend(config.unknown_rows(path));
         (config, problems)
     }
@@ -570,7 +627,7 @@ impl Config {
                 problem(&file, format!("{reason}; left out"));
                 continue;
             }
-            let text = match fs::read_to_string(&file) {
+            let text = match read_text(&file) {
                 Ok(text) => text,
                 Err(error) => {
                     problem(&file, format!("{error}; left out"));
@@ -602,7 +659,7 @@ impl Config {
                     );
                     continue;
                 }
-                if let Some(menu) = self.rows.iter().find(|row| row.settings.menu) {
+                if let Some(menu) = &self.menu_file {
                     problem(
                         &file,
                         format!("{} is the menu already; left out", menu.file.display()),
@@ -629,20 +686,24 @@ impl Config {
                 );
                 continue;
             }
-            self.rows.push(RowConfig {
+            let menu = row.row.menu;
+            let row = RowConfig {
                 file,
                 name,
                 settings: row.row,
                 extras,
-            });
+            };
+            if menu {
+                self.menu_file = Some(row);
+            } else {
+                self.rows.push(row);
+            }
         }
     }
 
-    /// The rows in `rows/` itself, or the subrows of `parent`, but for the menu.
+    /// The rows in `rows/` itself, or the subrows of `parent`.
     fn siblings<'a>(&'a self, parent: Option<&'a str>) -> impl Iterator<Item = &'a RowConfig> {
-        self.rows
-            .iter()
-            .filter(move |row| !row.settings.menu && row.parent() == parent)
+        self.rows.iter().filter(move |row| row.parent() == parent)
     }
 
     /// Why a further row called `name` can't be added, if it can't.
@@ -669,7 +730,9 @@ impl Config {
                 let targets = extras.iter().filter_map(|extra| extra.opens.as_deref());
                 targets.map(move |target| (file, target))
             })
-            .filter(|(_, target)| !known.contains(target) && *target != SAVER_ROW)
+            .filter(|(_, target)| {
+                !known.contains(target) && ![SAVER_ROW, MENU_ROW, self.menu_name()].contains(target)
+            })
             .map(|(file, target)| FileProblem {
                 path: file.to_owned(),
                 message: format!(
@@ -691,23 +754,34 @@ impl Config {
         )
     }
 
-    /// Gives the menu, if there is one, a button for each other file's row. With no other
-    /// row there's nothing to choose from, so it goes.
-    fn fill_menu(&mut self) {
-        let buttons: Vec<ExtraConfig> = self.siblings(None).map(RowConfig::menu_button).collect();
-        if buttons.is_empty() {
-            self.rows.retain(|row| !row.settings.menu);
-        }
-        if let Some(menu) = self.rows.iter_mut().find(|row| row.settings.menu) {
-            menu.extras = buttons;
-        }
+    /// The menu's buttons: one for each row that a double-tap doesn't show, in order. The
+    /// extras row has the place of the one that it does.
+    #[must_use]
+    pub fn menu_buttons(&self) -> Vec<ExtraConfig> {
+        self.siblings(None)
+            .map(|row| {
+                if row.name == self.double_tap && !self.extras.is_empty() {
+                    menu_button(MAIN_ROW, MAIN_TITLE)
+                } else {
+                    menu_button(&row.name, &row.title())
+                }
+            })
+            .collect()
     }
 
-    /// Where the menu is among [`Config::all_rows`], if there is one.
+    /// The menu's name, for a button that opens it.
     #[must_use]
-    pub fn menu_index(&self) -> Option<usize> {
-        let menu = self.rows.iter().position(|row| row.settings.menu)?;
-        Some(menu + 1)
+    pub fn menu_name(&self) -> &str {
+        self.menu_file.as_ref().map_or(MENU_ROW, |row| &row.name)
+    }
+
+    /// Where the row that a double-tap shows is among [`Config::all_rows`].
+    #[must_use]
+    pub fn double_tap_index(&self) -> usize {
+        self.siblings(None)
+            .find(|row| row.name == self.double_tap)
+            .and_then(|row| self.row_index(&row.name))
+            .unwrap_or(0)
     }
 
     /// Where the row called `name` is among [`Config::all_rows`].
@@ -835,6 +909,7 @@ impl Config {
                     _ => return Err("default_row must be \"controls\" or \"function\"".into()),
                 };
             }
+            "double_tap" => self.double_tap = value.text(key)?,
             "startup_animation" => self.startup_animation = value.on_off(key)?,
             "screensaver" => {
                 self.screensaver = match value {
@@ -1227,6 +1302,7 @@ impl PartialExtra {
                 return Ok(());
             }
             "default_row"
+            | "double_tap"
             | "startup_animation"
             | "debug_gestures"
             | "temperature_unit"
@@ -1652,15 +1728,15 @@ mod tests {
             config.rows.len(),
             all_row_files(&examples.join("config.toml")).len()
         );
-        for (number, file) in files.iter().enumerate() {
+        for (number, file) in (1..).zip(&files) {
             let file = file.file_name().unwrap().to_string_lossy();
             assert!(file.starts_with(&format!("{number:02}-")), "{file}");
         }
-        assert_eq!(config.menu_index(), Some(1));
-        let menu = &config.rows[0];
-        assert_eq!(menu.extras.len(), files.len() - 1);
-        assert!(menu.extras.len() <= MAX_ROWS);
-        for (button, row) in menu.extras.iter().zip(&config.rows[1..]) {
+        assert!(config.menu_file.is_none(), "fnstrip has its own menu");
+        let menu = config.menu_buttons();
+        assert_eq!(menu.len(), files.len());
+        assert!(menu.len() <= MAX_ROWS);
+        for (button, row) in menu.iter().zip(&config.rows) {
             assert_eq!(button.opens.as_deref(), Some(row.name.as_str()));
         }
         // Every subrow can be reached.
@@ -1718,7 +1794,7 @@ mod tests {
             // As that release's user has it: no rows/, no menu.
             let (config, problems) = Config::read_from(&file);
             assert!(problems.is_empty(), "{problems:?}");
-            assert!(config.rows.is_empty() && config.menu_index().is_none());
+            assert!(config.rows.is_empty() && config.menu_file.is_none());
             for extra in &config.extras {
                 assert!(extra.opens.is_none() && extra.custom.is_none());
                 assert_eq!(extra.right, extra.icon.is_meter());
@@ -1750,7 +1826,7 @@ mod tests {
                 assert_eq!(extra.interface, interface);
             }
         }
-        assert_eq!(seen, 5);
+        assert_eq!(seen, 6);
     }
 
     /// The same promise, for what 0.7.0 added.
@@ -1776,6 +1852,22 @@ mod tests {
         assert_eq!(config.screensaver_effects, ["rain:3", "beams"]);
         assert_eq!(config.screensaver_status.as_deref(), Some("saver-runs"));
         assert_eq!(config.extras[0].opens.as_deref(), Some(SAVER_ROW));
+    }
+
+    /// The same promise, for what 0.8.0 added.
+    #[test]
+    fn settings_of_0_8_0_still_work() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/configs/v0.8.0/config.toml");
+        let (config, problems) = Config::read_from(&file);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(
+            (config.double_tap.as_str(), config.double_tap_index()),
+            ("more", 1)
+        );
+        assert_eq!(config.extras[0].opens.as_deref(), Some(MENU_ROW));
+        let menu = config.menu_buttons();
+        assert_eq!(menu.len(), 1);
+        assert_eq!(menu[0].opens.as_deref(), Some(MAIN_ROW));
     }
 
     /// The same promise, for what 0.6.0 added: custom buttons, rows, subrows and the menu.
@@ -1819,15 +1911,59 @@ mod tests {
             (Some(30), &[row(None, "{name}")][..])
         );
         let names: Vec<&str> = config.rows.iter().map(|row| row.name.as_str()).collect();
-        assert_eq!(names, ["menu", "more", "more/sub"]);
-        assert_eq!(config.rows[1].title(), "More of it");
+        assert_eq!(names, ["more", "more/sub"]);
+        assert_eq!(config.rows[0].title(), "More of it");
         let opens = |row: usize, button: usize| config.rows[row].extras[button].opens.as_deref();
-        assert_eq!(config.menu_index(), Some(1));
-        assert_eq!(opens(0, 0), Some("more"));
-        assert_eq!((opens(1, 0), opens(1, 1)), (Some("more/sub"), Some("main")));
-        let sub = &config.rows[2].extras[0];
+        assert_eq!(
+            config.menu_name(),
+            "menu",
+            "its file, which does nothing more"
+        );
+        assert_eq!(config.menu_buttons()[0].opens.as_deref(), Some("more"));
+        assert_eq!((opens(0, 0), opens(0, 1)), (Some("more/sub"), Some("main")));
+        let sub = &config.rows[1].extras[0];
         assert_eq!(sub.custom.as_ref().unwrap().image.as_deref(), Some("😀"));
         assert_eq!(sub.command, "tap-sub");
+    }
+
+    #[test]
+    fn odd_names_and_huge_files_do_no_harm() {
+        let directory = std::env::temp_dir().join(format!("fnstrip-odd-{}", std::process::id()));
+        let path = directory.join("config.toml");
+        let rows = rows_directory(&path);
+        fs::create_dir_all(&rows).unwrap();
+        let button = "[[extras]]\nicon = \"cpu\"\n";
+        let long = "a".repeat(240);
+        for (name, title) in [
+            ("01-{a|b}", ""),
+            ("02-red\x1b[31m\tx", ""),
+            ("03-blank", "title = \"  \"\n"),
+            ("04-lines", "title = \"One\\nTwo\"\n"),
+            (long.as_str(), ""),
+        ] {
+            fs::write(
+                rows.join(format!("{name}.toml")),
+                format!("{title}{button}"),
+            )
+            .unwrap();
+        }
+        let huge = format!("{button}#{}", "x".repeat(1 << 20));
+        fs::write(rows.join("05-huge.toml"), huge).unwrap();
+        fs::write(rows.join("06-bytes\x1b.toml"), [0xff, 0xfe]).unwrap();
+        let (config, problems) = Config::read_from(&path);
+        fs::remove_dir_all(&directory).unwrap();
+        let labels: Vec<String> = config
+            .menu_buttons()
+            .into_iter()
+            .map(|button| button.custom.unwrap().label.unwrap())
+            .collect();
+        let long = format!("A{}", &long[1..]);
+        let expected = ["(a|b)", "Red [31m x", "Blank", "One\nTwo", &long];
+        assert_eq!(labels, expected);
+        let problems: Vec<String> = problems.iter().map(ToString::to_string).collect();
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(problems[0].contains("larger than 1 MB; left out"));
+        assert!(problems[1].contains("06-bytes?.toml: not UTF-8 text"));
     }
 
     #[test]
@@ -1842,7 +1978,7 @@ mod tests {
         write("00-menu.toml", "menu = true\n");
         // Alone, it has nothing to show.
         let (config, problems) = Config::read_from(&path);
-        assert_eq!((config.rows.len(), config.menu_index()), (0, None));
+        assert!(config.rows.is_empty() && config.menu_buttons().is_empty());
         assert_eq!(problems.len(), 1, "not in config.toml: {problems:?}");
         fs::write(&path, button).unwrap();
         for number in 1..=12 {
@@ -1858,12 +1994,32 @@ mod tests {
             problems[1].contains("12-row-12.toml: at most 10 rows"),
             "{problems:?}"
         );
-        assert_eq!(config.menu_index(), Some(1));
-        let menu = &config.rows[0].extras;
-        assert_eq!((menu.len(), config.rows.len()), (MAX_ROWS, MAX_ROWS + 1));
+        let menu = config.menu_buttons();
+        assert_eq!((menu.len(), config.rows.len()), (MAX_ROWS, MAX_ROWS));
         let label = |index: usize| menu[index].custom.as_ref().unwrap().label.clone().unwrap();
         assert_eq!((label(0).as_str(), label(1).as_str()), ("Row 1", "Two"));
         assert_eq!(menu[2].opens.as_deref(), Some("row-4"));
+        // The row a double-tap shows isn't in it: the extras row has its place.
+        fs::write(&path, format!("double_tap = \"row-2\"\n{button}")).unwrap();
+        let (config, _) = Config::read_from(&path);
+        let menu = config.menu_buttons();
+        assert_eq!((menu.len(), config.double_tap_index()), (MAX_ROWS, 2));
+        assert_eq!(menu[1].opens.as_deref(), Some("main"));
+        // Unless there's nothing in it.
+        fs::write(&path, "double_tap = \"row-2\"\n").unwrap();
+        let (config, _) = Config::read_from(&path);
+        assert!(config.extras.is_empty());
+        assert_eq!(config.menu_buttons()[1].opens.as_deref(), Some("row-2"));
+        // No such row: the extras row.
+        fs::write(&path, format!("double_tap = \"nope\"\n{button}")).unwrap();
+        let (config, problems) = Config::read_from(&path);
+        assert_eq!(config.double_tap_index(), 0);
+        let said = |problem: &FileProblem| {
+            problem
+                .to_string()
+                .contains("double_tap = \"nope\": no such")
+        };
+        assert!(problems.iter().any(said), "{problems:?}");
         fs::remove_dir_all(&directory).unwrap();
     }
 
@@ -1901,18 +2057,17 @@ mod tests {
             names,
             [
                 "main",
-                "menu",
                 "agents",
                 "main/more",
                 "agents/claude",
                 "agents/codex"
             ]
         );
-        let menu = &config.rows[0].extras;
+        let menu = config.menu_buttons();
         assert_eq!(menu.len(), 1, "no subrows in the menu");
         assert_eq!(menu[0].opens.as_deref(), Some("agents"));
-        assert_eq!(config.rows[3].title(), "Claude");
-        assert_eq!(config.rows[3].parent(), Some("agents"));
+        assert_eq!(config.rows[2].title(), "Claude");
+        assert_eq!(config.rows[2].parent(), Some("agents"));
         assert_eq!(watched, 7);
         let problems: Vec<String> = problems.iter().map(ToString::to_string).collect();
         assert_eq!(problems.len(), 3, "{problems:?}");

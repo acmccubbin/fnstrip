@@ -8,7 +8,6 @@ want, and change them as you like. They're config, not code, so there's nothing 
 
 | Row | What it shows | Needs | Tried |
 | --- | --- | --- | --- |
-| [`00-menu`](00-menu.toml) | A button for each other row you have; it fills itself | | Yes |
 | [`01-meetings`](01-meetings.toml) | Mic, your camera with its picture, do not disturb, keep awake, a timer | [`timer.sh`](timer.sh), `wpctl`, [`contrib/t1-webcam`](../../contrib/t1-webcam/README.md) | Yes |
 | [`02-music`](02-music.toml) | Controls for whatever is playing, how far it is, and a choice of player | [`music.sh`](music.sh), `playerctl` | Yes |
 | ↳ [`music/01-radio`](music/01-radio.toml) | Six radio stations, and the song that's on | [`radio.sh`](radio.sh), `mpv`; `mpv-mpris` for the main play button | Yes |
@@ -65,14 +64,19 @@ the weather. To put everything back: `rm -r ~/.config/fnstrip && mv ~/fnstrip-ba
 Or only some, with the scripts and folders they need, from the folder you got them in:
 
 ```sh
-cp -rn fnstrip-main/examples/rows/{00-menu.toml,02-music.toml,music,music.sh,radio.sh} ~/.config/fnstrip/rows/
+cp -rn fnstrip-main/examples/rows/{02-music.toml,music,music.sh,radio.sh} ~/.config/fnstrip/rows/
 ```
 
-**With the menu,** double-tap Fn **and hold** for a moment: the menu shows, and stays until you
-tap a row or press Fn. A quick double-tap always shows your extras row. A button with
-`opens = "menu"` shows the menu too.
+**The menu:** double-tap Fn **and hold** for a moment. It has a button for each row, and **About** at
+the right end, and stays until you tap one or press Fn.
 
-**Without it,** each double-tap shows the next row. Either way, one press of Fn leaves.
+A button with `opens = "menu"` shows it too.
+
+**A quick double-tap** shows your extras row, the buttons in `config.toml`. For another row there, put
+its name in `config.toml`, above the buttons: `double_tap = "music"`. The extras row then takes its place in
+the menu. One press of Fn leaves any row.
+
+**Have a `00-menu.toml`?** Up to 0.7.0, that file made the menu. You don't need it any more, and can delete it.
 
 **Remove one** by deleting its file (or renaming it so it doesn't end in `.toml`), **change
 one** by editing it: fnstrip notices those too.
@@ -90,13 +94,14 @@ rows/agents/01-claude.toml   the row it shows
 ```
 
 - One press of Fn goes back up to the row above, and another leaves. The back button beside Esc,
-  with **‹** and **fn** on it, does the same. Esc itself is always just Esc.
-- They aren't in the menu, or among the double-taps: only buttons open them.
+  with **‹** and **fn** on it, does the same. Esc itself is always just Esc: a tap on it goes to
+  the app you're using, and never changes the row.
+- They aren't in the menu: only buttons open them.
 - The folder's name has no number, so you can renumber the row without touching the folder.
 - A subrow also works as a row, and the other way round: move the file, and change what opens it.
 - There are no subrows of subrows. A folder called `main` goes with the row in `config.toml`.
 
-**Limits:** 10 buttons in a row, 10 rows and a menu, and 10 subrows in each folder. Every button has
+**Limits:** 10 buttons in a row, 10 rows, and 10 subrows in each folder. Every button has
 the same size. More than 10 rows? Group some.
 
 `opens` uses the name without `.toml` and without a number in front: `opens = "music"` shows

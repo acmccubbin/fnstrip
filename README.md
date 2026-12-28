@@ -40,7 +40,7 @@ see [tiny-dfr](https://github.com/AsahiLinux/tiny-dfr) from the Asahi Linux proj
   own values as text and bars, from a file or a command (such as Claude Code's usage limits).
 - **Your own rows:** a file in a folder is another row, with a menu to switch between them. See
   [Make it yours](#make-it-yours).
-- **About page:** hold Esc for 3 seconds, on any row (it fills up from the bottom as you hold). It shows the version, and
+- **About page:** double-tap Fn and hold, then tap **About** at the right end. It shows the version, and
   whether your config has a mistake or has changed since fnstrip started, and has the tools:
   **Restart** (reads the config again, and runs a newly installed fnstrip; with the startup
   animation, if it's on) and **Screensaver** (below). Tap the logo or the text for the project's page in your browser. When
@@ -152,12 +152,12 @@ rm -r ~/.config/fnstrip && mv ~/fnstrip-backup ~/.config/fnstrip
 
 - **fnstrip notices** files you add, change or delete: the About page opens to say so, and
   **Restart** there applies it.
-- **Double-tap Fn and hold** for the menu, with a button for each row (it needs `00-menu.toml`, which is among
-  the examples). It stays until you tap a row, or press Fn.
-- **Double-tap Fn quickly** for your extras row, the one in `config.toml`.
+- **Double-tap Fn and hold** for the menu, with a button for each row and **About** at the right end. It stays
+  until you tap one, or press Fn. With no rows yet, it says how to add some.
+- **Double-tap Fn quickly** for your extras row, the buttons in `config.toml`. Prefer another row there? Put its
+  name in `config.toml`, such as `double_tap = "music"`. The extras row then takes its place in the menu.
 - **Press Fn once** to go back: from a row inside another to the one above, and from any other to the controls.
-- **No menu?** Without `00-menu.toml`, each quick double-tap shows the next row, in the order of the files'
-  names.
+  Esc never does that: it's a real key, and goes to the app you're using, whichever row shows. Apps ignore Fn, so it's safe to press.
 - **Any button can open a row:** `opens = "music"` shows `rows/02-music.toml`.
 - **A row can have rows of its own,** in a folder with its name: `opens = "music/radio"` shows
   `rows/music/01-radio.toml`. The back button beside Esc goes back up too.
@@ -210,7 +210,7 @@ what to do if yours is different.
 
 ### A screensaver for the bar
 
-Hold Esc for 3 seconds and tap **Screensaver**. Tap one to play it over the whole bar, and touch the bar (or press Fn) to come
+Double-tap Fn and hold, tap **About**, then **Screensaver**. Tap one to play it over the whole bar, and touch the bar (or press Fn) to come
 back. This works on every desktop. **Colours** steps through the sets of colours, for the next one you play, and **Off** / **On** is whether it starts by itself, along
 with your desktop's screensaver. It's off to begin with.
 

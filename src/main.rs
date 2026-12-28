@@ -42,7 +42,7 @@ fn help() -> String {
          \x20 --print-default-config    print the built-in default config, every setting explained\n\
          \x20 --restart                 restart the running fnstrip: it reads the config again,\n\
          \x20                           and runs a newly installed fnstrip (also on the About page:\n\
-         \x20                           hold Esc for 3 seconds)\n\
+         \x20                           double-tap Fn, hold, tap About)\n\
          \x20 --render                  render even in a terminal (for debugging, with T1Bridge's\n\
          \x20                           own renderer stopped)\n\
          \x20 -V, --version             print the version\n\

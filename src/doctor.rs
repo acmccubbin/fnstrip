@@ -1023,22 +1023,16 @@ fn check_rows(config: &Config, problems: &[FileProblem]) -> Vec<Finding> {
         .rows
         .iter()
         .map(|row| {
-            let (kind, names): (&str, Vec<&str>) = if row.settings.menu {
-                let opens = row.extras.iter().filter_map(|extra| extra.opens.as_deref());
-                ("menu of ", opens.collect())
-            } else {
-                (
-                    "",
-                    row.extras.iter().map(|extra| name(extra.icon)).collect(),
-                )
-            };
-            good(format!(
-                "{}: {kind}{}",
-                row.file.display(),
-                names.join(", ")
-            ))
+            let names: Vec<&str> = row.extras.iter().map(|extra| name(extra.icon)).collect();
+            good(format!("{}: {}", row.file.display(), names.join(", ")))
         })
         .collect();
+    findings.extend(config.menu_file.as_ref().map(|menu| {
+        good(format!(
+            "{}: not needed any more, as the menu is always there: you can delete it",
+            menu.file.display()
+        ))
+    }));
     findings.extend(
         problems
             .iter()
@@ -1284,7 +1278,7 @@ fn saver_finding(
     let art = choice.look.art;
     if !choice.on {
         return good(format!(
-            "screensaver: off ({chosen}); hold Esc for 3 seconds, then Screensaver, to try them"
+            "screensaver: off ({chosen}); to try them, double-tap Fn and hold, tap About, then Screensaver"
         ));
     }
     let name = format!("screensaver: {}, {chosen}", art.name());
@@ -1992,7 +1986,7 @@ fn print(sections: &[Section], mode: Mode) {
                 Level::Note => style.paint("33", "!"),
                 Level::Problem => style.paint("31", "✗"),
             };
-            println!("  {mark} {}", finding.text);
+            println!("  {mark} {}", crate::config::printable(&finding.text));
             match &finding.fix {
                 Some(Fix::Tell(command)) => println!("      → {command}"),
                 Some(Fix::Offer { .. }) if mode == Mode::Interactive => {
