@@ -18,13 +18,14 @@ use std::fmt;
 use std::fs;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::stock_slice::{ExtraIcon, LevelButtons, MAX_EXTRAS};
 use crate::theme::Theme;
 
 /// Every setting of `config.toml` that isn't a button's, in the order `config/default.toml`
 /// explains them, each at its default.
-pub(crate) const SETTINGS: [(&str, &str); 17] = [
+pub(crate) const SETTINGS: [(&str, &str); 20] = [
     ("default_row", "\"controls\""),
     ("display_brightness", "\"slider\""),
     ("keyboard_brightness", "\"slider\""),
@@ -41,6 +42,9 @@ pub(crate) const SETTINGS: [(&str, &str); 17] = [
     ("screensaver_status", "\"auto\""),
     ("dark_with_screen", "\"on\""),
     ("touch_activity", "\"auto\""),
+    ("bar_brightness", "100"),
+    ("dim_after", "\"60s\""),
+    ("dim_brightness", "40"),
     ("theme", "\"default\""),
 ];
 
@@ -84,6 +88,12 @@ pub struct Config {
     pub screensaver_status: Option<String>,
     /// How the desktop hears that the bar is being touched (`touch_activity`).
     pub touch_activity: TouchActivity,
+    /// How brightly the bar shows, in percent (`bar_brightness`).
+    pub bar_brightness: u8,
+    /// Without input for this long, the bar dims (`dim_after`); None: never.
+    pub dim_after: Option<Duration>,
+    /// What it dims to, in percent (`dim_brightness`); never brighter than `bar_brightness`.
+    pub dim_brightness: u8,
     /// The locked bar's clock, in `date`'s format (`locked_clock`); empty: none.
     pub locked_clock: String,
     /// An old file that made the menu (`menu = true`), and its name, which buttons may open. It
@@ -360,6 +370,8 @@ fn menu_button(name: &str, title: &str) -> ExtraConfig {
     ExtraConfig {
         icon: ExtraIcon::Custom,
         command: String::new(),
+        hold_command: None,
+        double_tap_command: None,
         opens: Some(name.to_owned()),
         status: None,
         interface: None,
@@ -426,11 +438,36 @@ fn read_text(path: &Path) -> io::Result<String> {
     String::from_utf8(text).map_err(|_| io::Error::other("not UTF-8 text"))
 }
 
+/// The ways to press a button.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Press {
+    Tap,
+    Hold,
+    DoubleTap,
+}
+
+impl ExtraConfig {
+    /// What this kind of press runs, if anything.
+    #[must_use]
+    pub fn command_for(&self, press: Press) -> Option<&str> {
+        match press {
+            Press::Tap => Some(self.command.as_str()),
+            Press::Hold => self.hold_command.as_deref(),
+            Press::DoubleTap => self.double_tap_command.as_deref(),
+        }
+        .filter(|command| !command.is_empty())
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExtraConfig {
     pub icon: ExtraIcon,
     /// Run with `sh -c` on tap. Empty (meters may leave it out): tapping does nothing.
     pub command: String,
+    /// Run with `sh -c` when it's held instead of tapped.
+    pub hold_command: Option<String>,
+    /// Run with `sh -c` on two quick taps. With it, one tap waits to see if another comes.
+    pub double_tap_command: Option<String>,
     /// The row a tap shows, instead of running a command.
     pub opens: Option<String>,
     /// Run with `sh -c` to light the button: exit status 0 means on. None: never lit.
@@ -529,6 +566,9 @@ impl Default for Config {
             locked_status: LockedStatus::Auto,
             locked_clock: DEFAULT_CLOCK.to_owned(),
             touch_activity: TouchActivity::Auto,
+            bar_brightness: 100,
+            dim_after: Some(Duration::from_secs(60)),
+            dim_brightness: 40,
             dark_with_screen: true,
             screensaver: None,
             screensaver_colors: SaverColours::Own,
@@ -857,13 +897,13 @@ impl Config {
             }
             if content.starts_with('[') {
                 if let Section::Extra(start, extra) = std::mem::replace(&mut section, Section::Top)
-                    && let Err(error) = config.push_extra(start, extra)
+                    && let Err(error) = config.push_extra(start, *extra)
                 {
                     problems.push(error);
                 }
                 section = match content {
                     "[colors]" => Section::Colors,
-                    "[[extras]]" => Section::Extra(line, PartialExtra::default()),
+                    "[[extras]]" => Section::Extra(line, Box::default()),
                     _ => {
                         problems.push(ConfigError {
                             line,
@@ -904,7 +944,7 @@ impl Config {
             }
         }
         if let Section::Extra(start, extra) = section
-            && let Err(error) = config.push_extra(start, extra)
+            && let Err(error) = config.push_extra(start, *extra)
         {
             problems.push(error);
         }
@@ -971,6 +1011,9 @@ impl Config {
                     How::Command(command) => LockedStatus::Command(command),
                 };
             }
+            "bar_brightness" => self.bar_brightness = value.percent(key)?,
+            "dim_brightness" => self.dim_brightness = value.percent(key)?,
+            "dim_after" => self.dim_after = value.wait(key)?,
             "touch_activity" => {
                 self.touch_activity = match value.how(key)? {
                     How::Auto => TouchActivity::Auto,
@@ -1059,7 +1102,12 @@ impl Config {
                 ));
             }
             Some(command) => command,
-            None if icon.is_meter() || icon == ExtraIcon::Custom || extra.opens.is_some() => {
+            None if icon.is_meter()
+                || icon == ExtraIcon::Custom
+                || extra.opens.is_some()
+                || extra.hold_command.is_some()
+                || extra.double_tap_command.is_some() =>
+            {
                 String::new()
             }
             None => {
@@ -1071,6 +1119,8 @@ impl Config {
         self.extras.push(ExtraConfig {
             icon,
             command,
+            hold_command: extra.hold_command,
+            double_tap_command: extra.double_tap_command,
             opens: extra.opens,
             status: extra.status,
             interface: extra.interface,
@@ -1228,7 +1278,7 @@ enum Section {
     Top,
     Colors,
     /// An `[[extras]]` entry, from this line.
-    Extra(usize, PartialExtra),
+    Extra(usize, Box<PartialExtra>),
     /// A section this fnstrip doesn't know (reported once, its entries skipped).
     Unknown,
 }
@@ -1271,6 +1321,32 @@ impl Value {
     fn on_off(self, key: &str) -> Result<bool, String> {
         self.switch()
             .ok_or_else(|| format!("{key} must be \"on\" or \"off\""))
+    }
+
+    /// From 1 to 100, with or without a percent sign.
+    fn percent(self, key: &str) -> Result<u8, String> {
+        self.text_or_number(key)
+            .ok()
+            .and_then(|text| text.trim().trim_end_matches('%').trim_end().parse().ok())
+            .filter(|percent| (1..=100).contains(percent))
+            .ok_or_else(|| format!("{key} must be a percentage from 1 to 100"))
+    }
+
+    /// A time, or off.
+    fn wait(self, key: &str) -> Result<Option<Duration>, String> {
+        if self.switch() == Some(false) {
+            return Ok(None);
+        }
+        self.text_or_number(key)
+            .ok()
+            .and_then(|text| parse_duration(&text))
+            .filter(|seconds| (1..=86_400).contains(seconds))
+            .map(|seconds| Some(Duration::from_secs(seconds)))
+            .ok_or_else(|| {
+                format!(
+                    "{key} must be \"off\", or a time such as \"30s\" or \"2m\" (at most a day)"
+                )
+            })
     }
 
     /// `fn_hold`: on is "stay", off is "back".
@@ -1340,6 +1416,8 @@ fn parse_value(value: &str) -> Result<Value, String> {
 struct PartialExtra {
     icon: Option<String>,
     command: Option<String>,
+    hold_command: Option<String>,
+    double_tap_command: Option<String>,
     opens: Option<String>,
     status: Option<String>,
     interface: Option<String>,
@@ -1354,6 +1432,8 @@ impl PartialExtra {
         let slot = match key {
             "icon" => &mut self.icon,
             "command" => &mut self.command,
+            "hold_command" => &mut self.hold_command,
+            "double_tap_command" => &mut self.double_tap_command,
             "opens" => &mut self.opens,
             "status" => &mut self.status,
             "interface" => &mut self.interface,
@@ -1380,8 +1460,8 @@ impl PartialExtra {
             }
             _ => {
                 return Err(format!(
-                    "unknown key `{key}` in [[extras]] (known: icon, command, opens, status, interface, \
-                     side; for custom buttons: {})",
+                    "unknown key `{key}` in [[extras]] (known: icon, command, hold_command, \
+                     double_tap_command, opens, status, interface, side, at_login; for custom buttons: {})",
                     CUSTOM_KEYS.join(", ")
                 ));
             }
@@ -1538,6 +1618,23 @@ mod tests {
     }
 
     #[test]
+    fn a_button_takes_a_command_for_each_kind_of_press() {
+        let (config, problems) = Config::parse(
+            "[[extras]]\nicon = \"mic\"\ncommand = \"a\"\nhold_command = \"b\"\ndouble_tap_command = \"c\"\n\
+             [[extras]]\nicon = \"camera\"\nhold_command = \"d\"\n\
+             [[extras]]\nicon = \"vpn\"\ncommand = \"e\"\nhold_command = \"\"\n",
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        let commands = |index: usize| {
+            [Press::Tap, Press::Hold, Press::DoubleTap]
+                .map(|press| config.extras[index].command_for(press))
+        };
+        assert_eq!(commands(0), [Some("a"), Some("b"), Some("c")]);
+        assert_eq!(commands(1), [None, Some("d"), None]);
+        assert_eq!(commands(2), [Some("e"), None, None]);
+    }
+
+    #[test]
     fn built_in_default_parses() {
         let config = Config::default_config();
         assert_eq!(config.extras.len(), 6);
@@ -1583,6 +1680,8 @@ mod tests {
                 ExtraConfig {
                     icon: ExtraIcon::Mic,
                     command: r##"echo "# not a comment""##.to_owned(),
+                    hold_command: None,
+                    double_tap_command: None,
                     opens: None,
                     status: Some(r#"test "$X" = 1"#.to_owned()),
                     interface: None,
@@ -1593,6 +1692,8 @@ mod tests {
                 ExtraConfig {
                     icon: ExtraIcon::Camera,
                     command: "webcam toggle".to_owned(),
+                    hold_command: None,
+                    double_tap_command: None,
                     opens: None,
                     status: None,
                     interface: None,
@@ -1883,7 +1984,7 @@ mod tests {
                 assert_eq!(extra.interface, interface);
             }
         }
-        assert_eq!(seen, 8);
+        assert_eq!(seen, 9);
     }
 
     /// The same promise, for what 0.7.0 added.
@@ -1984,6 +2085,24 @@ mod tests {
         assert!(config.level_buttons.brightness);
         assert!(!config.level_buttons.keyboard);
         assert!(config.level_buttons.volume);
+    }
+
+    /// The same promise, for what 0.9.0 added.
+    #[test]
+    fn settings_of_0_9_0_still_work() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/configs/v0.9.0/config.toml");
+        let (config, problems) = Config::read_from(&file);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!((config.bar_brightness, config.dim_brightness), (70, 25));
+        assert_eq!(config.dim_after, Some(Duration::from_secs(300)));
+        let commands = [Press::Tap, Press::Hold, Press::DoubleTap]
+            .map(|press| config.extras[0].command_for(press));
+        let expected = ["tap-mic", "hold-mic", "double-tap-mic"];
+        assert_eq!(commands, expected.map(Some));
+        assert_eq!(
+            config.extras[1].command_for(Press::Hold),
+            Some("hold-camera")
+        );
     }
 
     /// The same promise, for what 0.6.0 added: custom buttons, rows, subrows and the menu.
@@ -2214,6 +2333,48 @@ mod tests {
         assert_eq!(config.extras[0].at_login.as_deref(), Some("unmute"));
         let shipped = Config::default_config();
         assert!(shipped.extras.iter().all(|extra| extra.at_login.is_none()));
+    }
+
+    #[test]
+    fn the_bars_brightness_and_when_it_dims() {
+        let usual = clean("");
+        assert_eq!((usual.bar_brightness, usual.dim_brightness), (100, 40));
+        assert_eq!(usual.dim_after, Some(Duration::from_secs(60)));
+        assert_eq!(clean("dim_brightness = \"25%\"").dim_brightness, 25);
+        for text in ["70", "\"70\"", "\"70%\"", "\"70 %\""] {
+            assert_eq!(
+                clean(&format!("bar_brightness = {text}")).bar_brightness,
+                70
+            );
+        }
+        assert_eq!(clean("bar_brightness = 1").bar_brightness, 1);
+        for (text, seconds) in [
+            ("90", 90),
+            ("\"30s\"", 30),
+            ("\"1m\"", 60),
+            ("\"2h\"", 7_200),
+        ] {
+            let after = clean(&format!("dim_after = {text}")).dim_after;
+            assert_eq!(after, Some(Duration::from_secs(seconds)));
+        }
+        for text in ["off", "\"off\"", "false", "0"] {
+            assert_eq!(clean(&format!("dim_after = {text}")).dim_after, None);
+        }
+        for wrong in [
+            "bar_brightness = 0",
+            "bar_brightness = 101",
+            "bar_brightness = \"on\"",
+            "bar_brightness = \"\"",
+            "dim_brightness = 0",
+            "dim_after = \"on\"",
+            "dim_after = true",
+            "dim_after = \"soon\"",
+            "dim_after = \"2d\"",
+        ] {
+            let (config, problems) = Config::parse(wrong);
+            assert_eq!(problems.len(), 1, "{wrong}");
+            assert_eq!(config, clean(""), "{wrong}");
+        }
     }
 
     #[test]

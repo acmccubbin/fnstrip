@@ -17,7 +17,7 @@ use fnstrip::desktop_provider::{PROVIDER_ENVIRONMENT, resolve_provider_path};
 use fnstrip::doctor::{self, Mode};
 use fnstrip::{
     BUILD, DEVELOPMENT, RELEASE_SOURCE, SOURCE, T1BRIDGE, VERSION, instance, measure, new_config,
-    preview, stop,
+    preview, row_request, stop,
 };
 
 const PREVIEW_FILE: &str = "fnstrip-preview.png";
@@ -40,15 +40,17 @@ fn help() -> String {
          \x20 --measure [SECONDS] [SCREENSAVER]...\n\
          \x20                           what the bar costs in CPU and how smoothly it runs, as it\n\
          \x20                           is and with your screensaver, or others: all, \"plasma:2 ocean\"\n\
-         \x20 --new-config [FOLDER]     copy your config folder (to ~/.config/fnstrip-new, or FOLDER),
-         \x20                           and add the settings yours doesn't have, explained and
-         \x20                           commented out; your own folder isn't changed
+         \x20 --new-config [FOLDER]     copy your config folder (to ~/.config/fnstrip-new, or FOLDER),\n\
+         \x20                           and add the settings yours doesn't have, explained and\n\
+         \x20                           commented out; your own folder isn't changed\n\
          \x20 --print-default-config    print the built-in default config, every setting explained\n\
          \x20 --restart                 restart the running fnstrip: it reads the config again,\n\
          \x20                           and runs a newly installed fnstrip (also on the About page:\n\
          \x20                           double-tap Fn, hold, tap About)\n\
-         \x20 --stop                    show T1Bridge's own bar instead, until --start
-         \x20 --start                   start fnstrip again after --stop
+         \x20 --row [NAME]              show the row NAME (or main, menu) until Fn is tapped, for a script\n\
+         \x20                           or a keybinding; without NAME, leave the row that shows\n\
+         \x20 --stop                    show T1Bridge's own bar instead, until --start\n\
+         \x20 --start                   start fnstrip again after --stop\n\
          \x20 --render                  render even in a terminal (for debugging, with T1Bridge's\n\
          \x20                           own renderer stopped)\n\
          \x20 -V, --version             print the version\n\
@@ -114,6 +116,7 @@ fn main() -> ExitCode {
             }
             tell(new_config::run(folder.as_deref()))
         }
+        Some("--row") => row_command(&arguments[1..]),
         Some("--stop") if arguments.len() == 1 => tell(stop::stop()),
         Some("--start") if arguments.len() == 1 => tell(stop::start()),
         Some("--render") if arguments.len() == 1 => render(false),
@@ -146,6 +149,26 @@ fn tell(outcome: Result<String, String>) -> ExitCode {
             println!("{done}");
             ExitCode::SUCCESS
         }
+        Err(problem) => {
+            eprintln!("fnstrip: {problem}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn row_command(arguments: &[OsString]) -> ExitCode {
+    let row = match arguments {
+        [] => None,
+        [name] => match name.to_str() {
+            Some(name) if !name.is_empty() && !name.starts_with('-') && !name.contains('\n') => {
+                Some(name)
+            }
+            _ => return usage("--row takes the name of a row"),
+        },
+        _ => return usage("--row takes at most one name"),
+    };
+    match row_request::run(row) {
+        Ok(()) => ExitCode::SUCCESS,
         Err(problem) => {
             eprintln!("fnstrip: {problem}");
             ExitCode::FAILURE

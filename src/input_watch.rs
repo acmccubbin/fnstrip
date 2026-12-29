@@ -6,15 +6,19 @@
 //! at a press of Fn, over a connection of its own that ends with the press, so nothing wakes up
 //! for typing. Fn held down repeats, as any key does, and that's input as well: a steady beat, until
 //! another key breaks it. A desktop without it, or that doesn't answer, leaves Fn as it is.
+//!
+//! `dim_after` asks the same question for as long as fnstrip runs, with a longer wait: [`IdleWatch`].
 
 use std::env;
 use std::io::{Read, Write};
 use std::net::Shutdown;
+use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// The desktop calls it idle after this long without input, and says when there's some again.
 const QUIET: Duration = Duration::from_millis(20);
@@ -31,6 +35,8 @@ const SLOWEST_BEAT: Duration = Duration::from_millis(70);
 const UNKNOWN_BEAT: Duration = Duration::from_millis(100);
 /// A message longer than this isn't one that's expected here.
 const MAX_MESSAGE: usize = 4096;
+/// How long after losing the desktop to look for it again.
+const RECONNECT: Duration = Duration::from_secs(5);
 
 const NOTIFIER: &str = "ext_idle_notifier_v1";
 const SEAT: &str = "wl_seat";
@@ -140,23 +146,30 @@ fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
 }
 
 impl InputWatch {
-    /// None if there's no Wayland desktop to ask.
     pub(crate) fn start() -> Option<Self> {
         // Tests don't ask the desktop they run on.
         if cfg!(test) {
             return None;
         }
-        Self::on(socket()?)
+        Self::with(socket)
     }
 
+    #[cfg(test)]
     fn on(path: PathBuf) -> Option<Self> {
+        Self::with(move || Some(path))
+    }
+
+    /// `find`: where the desktop is. It's asked on the thread, as it may have to wait.
+    fn with(find: impl FnOnce() -> Option<PathBuf> + Send + 'static) -> Option<Self> {
         let shared = Arc::new(Mutex::new(Shared::default()));
         let theirs = Arc::clone(&shared);
         thread::Builder::new()
             .name("fnstrip-input".into())
             .spawn(move || {
                 // No answer is an answer: Fn works as it does without this.
-                let _ = watch(&path, &theirs);
+                if let Some(path) = find() {
+                    let _ = watch(&path, &theirs);
+                }
             })
             .ok()?;
         Some(Self { shared })
@@ -204,9 +217,77 @@ impl Drop for InputWatch {
     }
 }
 
+/// Whether there's been no input for a while, for as long as fnstrip runs.
+pub(crate) struct IdleWatch {
+    idle: Arc<AtomicBool>,
+}
+
+impl IdleWatch {
+    /// Never idle on a desktop that can't say, rather than dark under someone who's typing.
+    pub(crate) fn start(after: Duration) -> Option<Self> {
+        if cfg!(test) {
+            return None;
+        }
+        Self::with(socket, after)
+    }
+
+    /// `find` is asked again and again: the bar's service can start before the desktop, or outlive it.
+    fn with(find: impl Fn() -> Option<PathBuf> + Send + 'static, after: Duration) -> Option<Self> {
+        let idle = Arc::new(AtomicBool::new(false));
+        let theirs = Arc::downgrade(&idle);
+        let tell = move |now: bool| {
+            theirs
+                .upgrade()
+                .map(|idle| idle.store(now, Ordering::Relaxed))
+                .is_some()
+        };
+        thread::Builder::new()
+            .name("fnstrip-idle".into())
+            .spawn(move || {
+                loop {
+                    let ended = find()
+                        .ok_or(std::io::ErrorKind::NotFound.into())
+                        .and_then(UnixStream::connect)
+                        .and_then(|mut stream| {
+                            listen(&mut stream, after, |heard| {
+                                tell(heard == Heard::Idle);
+                            })
+                        });
+                    if !tell(false) {
+                        return;
+                    }
+                    if ended.is_ok() {
+                        eprintln!(
+                            "fnstrip: dim_after: your desktop can't say when there's no input, so \
+                             the bar doesn't dim"
+                        );
+                        return;
+                    }
+                    // It went away, or isn't there yet.
+                    thread::sleep(RECONNECT);
+                }
+            })
+            .map_err(|error| eprintln!("fnstrip: dim_after: {error}"))
+            .ok()?;
+        Some(Self { idle })
+    }
+
+    pub(crate) fn idle(&self) -> bool {
+        self.idle.load(Ordering::Relaxed)
+    }
+
+    /// One that says what the test tells it.
+    #[cfg(test)]
+    pub(crate) fn saying(idle: &Arc<AtomicBool>) -> Self {
+        Self {
+            idle: Arc::clone(idle),
+        }
+    }
+}
+
 /// Whether the desktop can say that there was input, for the setup check.
 pub(crate) fn available() -> bool {
-    let Some(watch) = socket().and_then(InputWatch::on) else {
+    let Some(watch) = InputWatch::with(socket) else {
         return false;
     };
     let started = Instant::now();
@@ -219,17 +300,38 @@ pub(crate) fn available() -> bool {
     false
 }
 
-/// The desktop's socket: `WAYLAND_DISPLAY`, in the runtime directory unless it's a full path.
+/// The desktop's socket.
 fn socket() -> Option<PathBuf> {
-    let name = env::var_os("WAYLAND_DISPLAY").filter(|name| !name.is_empty())?;
-    let name = PathBuf::from(name);
-    if name.is_absolute() {
-        return Some(name);
-    }
-    Some(PathBuf::from(env::var_os("XDG_RUNTIME_DIR")?).join(name))
+    let own = env::var_os("WAYLAND_DISPLAY").filter(|name| !name.is_empty());
+    let directory = env::var_os("XDG_RUNTIME_DIR").unwrap_or_default();
+    desktop_in(Path::new(&directory), own.as_deref().map(Path::new))
 }
 
-fn watch(path: &PathBuf, shared: &Mutex<Shared>) -> std::io::Result<()> {
+/// `own`, which is `WAYLAND_DISPLAY`, in `directory` unless it's a full path. The bar's service is
+/// often started before the desktop, and then doesn't have it: then it's the first desktop there that
+/// answers. One that runs in a window of another came later.
+fn desktop_in(directory: &Path, own: Option<&Path>) -> Option<PathBuf> {
+    let mut found: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .as_encoded_bytes()
+                .starts_with(b"wayland-")
+        })
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_socket()))
+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+        .collect();
+    found.sort();
+    own.map(|own| directory.join(own))
+        .into_iter()
+        .chain(found.into_iter().map(|(_, path)| path))
+        .find(|path| UnixStream::connect(path).is_ok())
+}
+
+fn watch(path: &Path, shared: &Mutex<Shared>) -> std::io::Result<()> {
     let mut stream = UnixStream::connect(path)?;
     {
         let mut shared = lock(shared);
@@ -238,13 +340,48 @@ fn watch(path: &PathBuf, shared: &Mutex<Shared>) -> std::io::Result<()> {
         }
         shared.stream = Some(stream.try_clone()?);
     }
+    listen(&mut stream, QUIET, |heard| {
+        let mut shared = lock(shared);
+        let at = shared.asked.map_or(Duration::ZERO, |asked| asked.elapsed());
+        match heard {
+            Heard::Asked { sure } => {
+                shared.seen.sure = sure;
+                shared.asked = Some(Instant::now());
+            }
+            Heard::Idle => shared.seen.idled(at),
+            Heard::Input => shared.seen.resumed(at),
+            // What was seen so far may be wrong.
+            Heard::Error => shared.seen = Seen::default(),
+        }
+    })
+}
+
+/// What [`listen`] tells.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Heard {
+    /// The desktop can say, and is being asked now. `sure`: see [`Seen::sure`].
+    Asked {
+        sure: bool,
+    },
+    Idle,
+    Input,
+    Error,
+}
+
+/// Has the desktop say when there's been no input for `quiet`, and when there's some again, until the
+/// connection ends. `Ok`: it can't say, or took it as a mistake.
+fn listen(
+    stream: &mut UnixStream,
+    quiet: Duration,
+    mut tell: impl FnMut(Heard),
+) -> std::io::Result<()> {
     // The list of what the desktop has, and a word when that's all.
     let mut request = message(DISPLAY, 1, &[Word(REGISTRY)]);
     request.extend(message(DISPLAY, 0, &[Word(LISTED)]));
     stream.write_all(&request)?;
     let (mut seat, mut notifier) = (None, None);
     loop {
-        let (object, event, body) = read_message(&mut stream)?;
+        let (object, event, body) = read_message(stream)?;
         match (object, event) {
             (REGISTRY, 0) => match global(&body) {
                 Some((name, SEAT, _)) => seat = seat.or(Some(name)),
@@ -255,7 +392,7 @@ fn watch(path: &PathBuf, shared: &Mutex<Shared>) -> std::io::Result<()> {
                 let (Some(seat), Some((notifier, version))) = (seat, notifier) else {
                     return Ok(());
                 };
-                let quiet = u32::try_from(QUIET.as_millis()).unwrap_or(u32::MAX);
+                let quiet = u32::try_from(quiet.as_millis()).unwrap_or(u32::MAX);
                 let bind = |name, interface, version, id| {
                     let parts = [Word(name), Text(interface), Word(version), Word(id)];
                     message(REGISTRY, 0, &parts)
@@ -266,25 +403,13 @@ fn watch(path: &PathBuf, shared: &Mutex<Shared>) -> std::io::Result<()> {
                 let kind = if version >= 2 { 2 } else { 1 };
                 let parts = [Word(NOTIFICATION), Word(quiet), Word(SEAT_ID)];
                 request.extend(message(NOTIFIER_ID, kind, &parts));
-                {
-                    let mut shared = lock(shared);
-                    shared.seen.sure = version >= 2;
-                    shared.asked = Some(Instant::now());
-                }
+                tell(Heard::Asked { sure: version >= 2 });
                 stream.write_all(&request)?;
             }
-            (NOTIFICATION, 0 | 1) => {
-                let mut shared = lock(shared);
-                let at = shared.asked.map_or(Duration::ZERO, |asked| asked.elapsed());
-                if event == 0 {
-                    shared.seen.idled(at);
-                } else {
-                    shared.seen.resumed(at);
-                }
-            }
-            // An error: what was seen so far may be wrong.
+            (NOTIFICATION, 0) => tell(Heard::Idle),
+            (NOTIFICATION, 1) => tell(Heard::Input),
             (DISPLAY, 0) => {
-                lock(shared).seen = Seen::default();
+                tell(Heard::Error);
                 return Ok(());
             }
             _ => {}
@@ -534,6 +659,98 @@ mod tests {
                 thread::sleep(ms(if tap { 130 } else { 900 }));
                 assert_eq!(watch.other_input(pressed.elapsed(), tap), key, "tap: {tap}");
             }
+        }
+    }
+
+    /// As the bar's service is after a start of the computer: it began before the desktop, so
+    /// nobody told it `WAYLAND_DISPLAY`.
+    #[test]
+    fn the_desktop_is_found_without_being_told() {
+        let folder = env::temp_dir().join(format!("fnstrip-desktops-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir(&folder).unwrap();
+        assert_eq!(desktop_in(&folder, None), None, "not there yet");
+        assert_eq!(desktop_in(&folder.join("none"), None), None);
+        // What a crashed one left behind, its lock, and other programs' sockets.
+        drop(UnixListener::bind(folder.join("wayland-0")).unwrap());
+        std::fs::write(folder.join("wayland-1.lock"), "").unwrap();
+        let _other = UnixListener::bind(folder.join("pipewire-0")).unwrap();
+        assert_eq!(desktop_in(&folder, None), None);
+        let _desktop = UnixListener::bind(folder.join("wayland-1")).unwrap();
+        thread::sleep(ms(20));
+        let _nested = UnixListener::bind(folder.join("wayland-2")).unwrap();
+        let first = Some(folder.join("wayland-1"));
+        assert_eq!(desktop_in(&folder, None), first);
+        for (own, found) in [("wayland-2", "wayland-2"), ("wayland-0", "wayland-1")] {
+            let own = Some(Path::new(own));
+            assert_eq!(desktop_in(&folder, own), Some(folder.join(found)));
+        }
+        let full = folder.join("wayland-2");
+        assert_eq!(desktop_in(Path::new(""), Some(&full)), Some(full.clone()));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// Run it with and without `WAYLAND_DISPLAY`.
+    #[test]
+    #[ignore = "asks the Hyprland it runs on; keep your hands off the keys and the trackpad"]
+    fn hyprland_tells_when_its_idle() {
+        let watch = IdleWatch::with(socket, Duration::from_secs(1)).unwrap();
+        let becomes = |idle: bool| {
+            let since = Instant::now();
+            while since.elapsed() < Duration::from_secs(15) {
+                if watch.idle() == idle {
+                    return true;
+                }
+                thread::sleep(ms(10));
+            }
+            false
+        };
+        assert!(becomes(true));
+        let told = std::process::Command::new("hyprctl")
+            .args(["dispatch", "hl.dsp.force_idle(0)"])
+            .output();
+        assert!(told.unwrap().status.success());
+        assert!(becomes(false) && becomes(true));
+    }
+
+    /// With a stand-in for the desktop, and then one that can't say.
+    #[test]
+    fn idle_lasts_until_input_or_the_end_of_the_desktop() {
+        for knows in [true, false] {
+            let path = env::temp_dir().join(format!("fnstrip-idle-{knows}-{}", std::process::id()));
+            let _ = std::fs::remove_file(&path);
+            let listener = UnixListener::bind(&path).unwrap();
+            let place = path.clone();
+            let find = move || Some(place.clone());
+            let watch = IdleWatch::with(find, Duration::from_secs(60)).unwrap();
+            let (mut stream, _) = listener.accept().unwrap();
+            for _ in 0..2 {
+                read_message(&mut stream).unwrap();
+            }
+            let notifier = if knows { NOTIFIER } else { "other" };
+            for (name, interface) in [(1, SEAT), (2, notifier)] {
+                let parts = [Word(name), Text(interface), Word(2)];
+                stream.write_all(&message(REGISTRY, 0, &parts)).unwrap();
+            }
+            stream.write_all(&message(LISTED, 0, &[Word(0)])).unwrap();
+            if knows {
+                read_message(&mut stream).unwrap();
+                read_message(&mut stream).unwrap();
+                let (_, _, body) = read_message(&mut stream).unwrap();
+                assert_eq!(word(&body, 4), Some(60_000));
+                for event in [0, 1, 0] {
+                    assert_eq!(watch.idle(), event == 1);
+                    stream
+                        .write_all(&message(NOTIFICATION, event, &[]))
+                        .unwrap();
+                    thread::sleep(ms(100));
+                }
+                assert!(watch.idle());
+            }
+            drop(stream);
+            thread::sleep(ms(100));
+            assert!(!watch.idle());
+            let _ = std::fs::remove_file(&path);
         }
     }
 

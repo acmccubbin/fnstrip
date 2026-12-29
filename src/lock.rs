@@ -376,6 +376,7 @@ pub(crate) fn test(
 /// long is no answer.
 pub(crate) fn ask_command(command: &str, search: Option<&std::ffi::OsStr>) -> Result<bool, String> {
     let mut shell = Command::new("sh");
+    crate::desktop_env::give(&mut shell);
     if let Some(search) = search {
         shell.env("PATH", search);
     }

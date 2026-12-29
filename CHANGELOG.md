@@ -11,6 +11,30 @@ notes here say so. New features come with new settings, which do nothing until y
 to turn them off. The tests
 load the configs of past releases, to keep it that way.
 
+## [0.9.0] - 2026-12-29
+
+The bar dims when nobody's there, buttons do more than one thing, and commands find the desktop after a restart.
+
+**The bar now dims by itself:** after 60 seconds without input it goes to 40% of its brightness, until you use the keyboard, the trackpad or the
+bar. `dim_after = "off"` keeps it as it was. It needs Hyprland, or another desktop that says when there's no input.
+
+### Added
+
+- **How bright the bar is:** `bar_brightness`, in percent, `dim_after`, the time until it dims, and `dim_brightness`, what it dims to.
+- **Hold or double-tap a button** for another command: `hold_command` and `double_tap_command`, on any button of yours. Buttons without them
+  work as before.
+- **`fnstrip --row NAME`** shows a row from a script or a keybinding, until you tap Fn. `fnstrip --row` leaves it again. On a locked bar it does
+  nothing.
+
+### Fixed
+
+- Buttons that open a window or ask the desktop work after a restart of the computer. The bar can start before the desktop, and its
+  commands then couldn't find it: on Omarchy, `omarchy-launch-or-focus-tui btop` did nothing.
+- Fn held for a key, such as Page Down, goes back to your row again. When the bar started before the desktop, as it can after a restart of
+  the computer, it couldn't ask the desktop about input, and the F-keys stayed. `fnstrip --check` didn't notice.
+- The comment about `locked_status` in the default config says what a locked bar does while it shows a Touch ID prompt: no F1 to F12, and no volume.
+- `fnstrip --help` lines up again.
+
 ## [0.8.2] - 2026-12-28
 
 Buttons instead of sliders if you prefer them, and an easy way to see T1Bridge's own bar. Without the new settings, the bar
@@ -421,7 +445,8 @@ every 30 seconds. The `net` meter never counts the T1's own link to the Mac.
 - fnstrip carries a modified copy of T1Bridge's renderer, so T1Bridge fixes to it need merging
   by hand.
 
-[Unreleased]: https://github.com/acmccubbin/fnstrip/compare/v0.8.2...HEAD
+[Unreleased]: https://github.com/acmccubbin/fnstrip/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/acmccubbin/fnstrip/compare/v0.8.2...v0.9.0
 [0.8.2]: https://github.com/acmccubbin/fnstrip/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/acmccubbin/fnstrip/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/acmccubbin/fnstrip/compare/v0.7.0...v0.8.0

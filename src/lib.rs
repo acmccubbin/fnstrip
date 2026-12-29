@@ -58,7 +58,11 @@ pub mod custom;
 #[cfg(test)]
 mod demo_media;
 #[cfg(not(target_arch = "wasm32"))]
+mod desktop_env;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod desktop_provider;
+#[cfg(not(target_arch = "wasm32"))]
+mod dimming;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod doctor;
 #[cfg(not(target_arch = "wasm32"))]
@@ -95,6 +99,8 @@ mod png;
 pub mod preview;
 #[cfg(not(target_arch = "wasm32"))]
 mod record;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod row_request;
 #[cfg(not(target_arch = "wasm32"))]
 mod saver_choice;
 pub mod saver_page;

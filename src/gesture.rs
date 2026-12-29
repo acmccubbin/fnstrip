@@ -205,6 +205,11 @@ impl GestureEngine {
         self.active.is_empty()
     }
 
+    /// Reports whether a contact has moved too far to be a tap.
+    pub(crate) fn is_dragging(&self) -> bool {
+        self.active.values().any(|contact| contact.dragging)
+    }
+
     /// Discards active contacts without emitting releases or taps.
     /// The last accepted timestamp still bounds subsequent input.
     pub(crate) fn cancel_all(&mut self) {

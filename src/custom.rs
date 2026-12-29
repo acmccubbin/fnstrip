@@ -271,6 +271,7 @@ fn user_id() -> u32 {
 /// Says why it gave nothing: it couldn't start, failed, or took too long.
 pub fn run_command(command: &str, search: Option<&OsStr>) -> Result<String, String> {
     let mut shell = Command::new("sh");
+    crate::desktop_env::give(&mut shell);
     if let Some(search) = search {
         shell.env("PATH", search);
     }

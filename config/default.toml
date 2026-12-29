@@ -50,8 +50,10 @@
 #               first [[extras]].
 #
 # locked_status = "auto" (default), "off", or a command: how fnstrip knows that the computer is
-#               locked. While it is, the bar shows a padlock, and only Esc, the sliders and (with Fn
-#               held, and no Touch ID prompt) F1-F12 work: no buttons of yours, rows, media buttons or About page. "auto"
+#               locked. While it is, the bar shows a padlock, and only Esc and the sliders work,
+#               and F1-F12 while Fn is held: no buttons of yours, rows, media buttons or About page.
+#               While a Touch ID prompt shows (on Omarchy, whenever the locked screen is on), neither
+#               the volume nor F1-F12, until you tap its X. "auto"
 #               asks Hyprland (0.57 can say; tried on Omarchy), or else logind, which only knows if
 #               your lock screen tells it. To find out, lock the screen: is there a padlock on the
 #               bar? If not, give a command that exits 0 while it's locked and 1 while it isn't,
@@ -124,6 +126,20 @@
 #                 touch_activity = "busctl --user call org.freedesktop.ScreenSaver /ScreenSaver org.freedesktop.ScreenSaver SimulateUserActivity"   (KDE)
 #               "off": as if nobody touched it. Also above the first [[extras]].
 #
+# bar_brightness = 100 (default): how bright the bar is, in percent, from 1 to 100. The Touch Bar has no
+#               brightness that fnstrip can set, so everything is drawn darker, which on its kind
+#               of panel (OLED) is less light and less wear. Below about 20 it's hard to read by day.
+#               Touch ID prompts keep their full brightness. Also above the first [[extras]].
+#
+# dim_after = "60s" (default), another time such as "5m", or "off": without a key, the trackpad or the bar
+#               being used for so long, the bar dims. Any of them brings it back at once, and a touch on
+#               a dimmed bar presses its button as usual. It needs a desktop that says when there's no
+#               input: Hyprland does (fnstrip --check says whether yours does); without, it never dims.
+#               Also above the first [[extras]].
+#
+# dim_brightness = 40 (default): what it dims to, in percent, on the same scale as bar_brightness. If it isn't
+#               below bar_brightness, the bar doesn't dim. Also above the first [[extras]].
+#
 # theme = "default", "pastel", "mono" or "rainbow": the colours of the whole bar, meters
 #               and spectra included (mono is grey throughout, the camera too; pastel and
 #               rainbow give every button its own colour). Also above the first [[extras]].
@@ -152,6 +168,11 @@
 #   command = run with `sh -c` when tapped (optional for meters and custom buttons, which are
 #             buttons too: for example, command = "xterm -e btop" on cpu opens btop, with
 #             your terminal in xterm's place)
+#   hold_command = optional; run with `sh -c` when you hold the button for half a second,
+#             instead of `command`. For example, on the mic: hold_command = "pavucontrol"
+#   double_tap_command = optional; run with `sh -c` on two quick taps. One tap on this button
+#             then waits 0.3 seconds, to see if another comes. Holding doesn't slow a tap down
+#             Both also work with `opens`, and by themselves
 #   opens   = "NAME": a tap shows another row instead (see "More rows" below)
 #   status  = optional; run with `sh -c` while the row shows (every second) and after a
 #             tap. Exit 0 lights the button (green plate, "on" icon). Without it the
@@ -162,7 +183,7 @@
 #   interface = for vpn and net: the network interface to graph (vpn: default wg0;
 #             net: default every interface of a device that is up)
 #   side    = "left" (after Esc) or "right" (the right end): moves a button from its usual end
-# Commands run as you, with the t1-touchbar.service environment.
+# Commands run as you, with the t1-touchbar.service environment, and your desktop's if that started later.
 #
 # Examples (see contrib/t1-webcam for the camera's service and script; the VPN command is
 # yours to supply):

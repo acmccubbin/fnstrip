@@ -164,6 +164,9 @@ rm -r ~/.config/fnstrip && mv ~/fnstrip-backup ~/.config/fnstrip
 - **Hold Fn by itself** for a second and let go: the F-keys stay, to press with one hand, until you tap Fn. Rather not? Put
   `fn_hold = "back"` in `config.toml`. (To tell the two apart, fnstrip asks your desktop whether there was any input,
   never which key; moving the pointer counts too. Tried on Hyprland; see [COMPATIBILITY.md](COMPATIBILITY.md#5-the-f-keys-stay-after-fn-by-itself).)
+- **A button can do more than one thing:** beside `command`, which a tap runs, give it a `hold_command` (hold it for half a second) or a
+  `double_tap_command` (two quick taps). With a `double_tap_command`, one tap waits 0.3 seconds to see if another comes. This is for your own
+  buttons, not the volume, brightness and media ones.
 - **Any button can open a row:** `opens = "music"` shows `rows/02-music.toml`.
 - **A row can have rows of its own,** in a folder with its name: `opens = "music/radio"` shows
   `rows/music/01-radio.toml`. The back button beside Esc goes back up too.
@@ -215,6 +218,11 @@ The bar goes dark with the screen, and touching it counts as using the computer,
 your finger (by itself on Hyprland only). `dark_with_screen` and `touch_activity` change that. [COMPATIBILITY.md](COMPATIBILITY.md) has what to expect on which desktop, and
 what to do if yours is different.
 
+After 60 seconds without a key, the trackpad or a touch, the bar dims to 40% until you use one of them again (on Hyprland; other desktops need the
+same protocol, see [COMPATIBILITY.md](COMPATIBILITY.md#6-the-bar-dims-when-nobodys-there)). In `config.toml`, above the first `[[extras]]`: `dim_after = "5m"` or
+`"off"`, `dim_brightness = 20`, and `bar_brightness = 70` for how bright it is in use. The Touch Bar has no brightness that fnstrip can set, so it draws
+darker colours: on an OLED, that's less light and less wear.
+
 ### A screensaver for the bar
 
 Double-tap Fn and hold, tap **About**, then **Screensaver**. Tap one to play it over the whole bar, and touch the bar (or press Fn) to come
@@ -260,6 +268,18 @@ fnstrip --new-config
 ```
 
 It never changes your own folder. It says how to compare the two and how to change over, and lists the example rows you don't have.
+
+## Show a row from a script or a key
+
+```sh
+fnstrip --row radio
+fnstrip --row
+```
+
+The first shows the row called `radio` (from `rows/radio.toml`) until you tap Fn, as if a button had opened it. `main` is the row in
+`config.toml`, `menu` is the menu, and a subrow is `agents/claude`. Without a name, it leaves the row that shows. It prints nothing if it
+worked; otherwise it says why, and exits 1. On a locked bar it does nothing. In Omarchy, for example, this shows it with a key, in
+`~/.config/hypr/bindings.lua` (not tried yet): `o.bind("SUPER + F9", "Radio row", "fnstrip --row radio")`
 
 ## If something's off
 

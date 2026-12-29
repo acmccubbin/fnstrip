@@ -1,0 +1,14 @@
+# What was new in fnstrip 0.9.0: brightness, dimming, and a hold and a double-tap. Never edit: see ../README.md.
+bar_brightness = 70
+dim_after = "5m"
+dim_brightness = "25%"
+
+[[extras]]
+icon = "mic"
+command = "tap-mic"
+hold_command = "hold-mic"
+double_tap_command = "double-tap-mic"
+
+[[extras]]
+icon = "camera"
+hold_command = "hold-camera"

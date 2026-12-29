@@ -156,6 +156,20 @@ is the same but one thing: the F-keys also stay after Fn held for a key.
 
 **If it isn't right,** `fn_hold = "back"` in `config.toml` turns the staying off.
 
+## 6. The bar dims when nobody's there
+
+**What you should see.** After 60 seconds without a key, the trackpad or a touch, the bar dims to 40% within a second. Any of them brings it back at
+once. A Touch ID prompt isn't dimmed.
+
+**Don't want it?** `dim_after = "off"` in `config.toml`, above the first `[[extras]]`. A time such as `"5m"` waits longer, and `dim_brightness` is
+what it dims to, in percent.
+
+**How it knows.** From the same Wayland protocol as above (`ext-idle-notify-v1`), asked for as long as fnstrip runs. It hears that there was
+input, never what.
+
+**Where.** Hyprland 0.57 offers it. Without it the bar never dims by itself, and `fnstrip --check` says so. `bar_brightness = 70` needs nothing from your
+desktop.
+
 ## Tell us how it goes
 
 Working or not, [a short report](https://github.com/acmccubbin/fnstrip/issues/new/choose) helps the next person with your desktop. Useful to have:

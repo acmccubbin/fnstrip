@@ -1265,6 +1265,28 @@ fn fn_finding(told: bool, desktop: Option<&str>) -> Finding {
     .tell("if that bothers you: fn_hold = \"back\" in config.toml, and they never stay")
 }
 
+/// Whether the bar can dim when nobody's using the computer.
+fn dim_finding(config: &Config, told: bool, desktop: Option<&str>) -> Finding {
+    let (usual, dimmed) = (config.bar_brightness, config.dim_brightness);
+    if dimmed >= usual {
+        return note(format!(
+            "dimming: dim_brightness ({dimmed}%) isn't below bar_brightness ({usual}%), so the bar \
+             doesn't dim"
+        ));
+    }
+    if told {
+        let seconds = config.dim_after.map_or(0, |after| after.as_secs());
+        return good(format!(
+            "dimming: from {usual}% to {dimmed}% after {seconds} seconds without input"
+        ));
+    }
+    note(format!(
+        "dimming: {} doesn't say when there's no input, so the bar doesn't dim (dim_after)",
+        desktop.unwrap_or("your desktop")
+    ))
+    .tell("bar_brightness works on any desktop")
+}
+
 /// Whether the bar's screensaver can follow the desktop's. None: it's off.
 fn screen_findings(config: &Config, lock: Finding) -> Vec<Finding> {
     let hyprland = lock::hyprland("j/version", |answer| {
@@ -1276,11 +1298,14 @@ fn screen_findings(config: &Config, lock: Finding) -> Vec<Finding> {
         dark_finding(config.dark_with_screen, crate::screen::off()),
         touch_finding(&config.touch_activity, hyprland, desktop.as_deref()),
     ];
-    if config.fn_hold_stays {
-        findings.push(fn_finding(
-            crate::input_watch::available(),
-            desktop.as_deref(),
-        ));
+    if config.fn_hold_stays || config.dim_after.is_some() {
+        let told = crate::input_watch::available();
+        if config.fn_hold_stays {
+            findings.push(fn_finding(told, desktop.as_deref()));
+        }
+        if config.dim_after.is_some() {
+            findings.push(dim_finding(config, told, desktop.as_deref()));
+        }
     }
     let on_the_bar = saver_choice::path().and_then(|path| Choice::made_on_the_bar(config, &path));
     findings.push(saver_finding(
@@ -1609,6 +1634,8 @@ fn unreachable_programs(
             };
             [
                 Some(extra.command.as_str()),
+                extra.hold_command.as_deref(),
+                extra.double_tap_command.as_deref(),
                 extra.status.as_deref(),
                 extra.at_login.as_deref(),
                 source,

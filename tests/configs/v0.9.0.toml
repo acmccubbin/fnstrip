@@ -1,0 +1,345 @@
+# fnstrip config. Copy to ~/.config/fnstrip/config.toml and edit; the renderer reads it at
+# start (`systemctl --user restart t1-touchbar.service` to apply). This file is also built
+# into the binary, and used when you have no config of your own.
+#
+# Format: a subset of TOML. Values are quoted strings: "basic" (escapes \" \\ \n \t) or
+# 'literal' (no escapes, handy for shell commands with double quotes); for "on" and "off" you
+# can also write true/false, yes/no or 1/0, with or without the quotes.
+#
+# Mistakes cost only their own line: each is logged with its line number to
+# `journalctl --user -u t1-touchbar.service` and skipped (a bad value keeps that setting's
+# default; a broken [[extras]] entry leaves out that button), and the rest applies.
+# Compatibility: settings are only ever added, so this file keeps working on newer fnstrip;
+# a renamed setting keeps its old name working, with a warning, for at least one release.
+#
+# default_row = "controls" (brightness, media, volume; F1-F12 while Fn is held), or
+#               "function" (Esc + F1-F12; the controls while Fn is held). Goes above the
+#               first [[extras]].
+#
+# display_brightness = "slider" (default) or "buttons": the screen's brightness on the controls row, as a slider,
+#               or as the - and + buttons of T1Bridge's own bar, in the same place. Hold one to repeat.
+#               Goes above the first [[extras]].
+#
+# keyboard_brightness = "slider" (default) or "buttons": the same for the keyboard's light. Also above
+#               the first [[extras]].
+#
+# volume = "slider" (default) or "buttons": the same for the volume, and its buttons are mute (green while
+#               it's muted), - and +. Also above the first [[extras]].
+#
+# double_tap = "main" (default: this file's buttons) or the name of a row of yours, such as "music":
+#               what a quick double-tap of Fn shows (see "More rows" below). The menu, which a
+#               held double-tap shows, has all the others. Also above the first [[extras]].
+#
+# fn_hold = "stay" (default: hold Fn by itself for a second, and the F-keys stay when you let go, to press
+#               with one hand; tap Fn to go back to the row you were on) or "back": let go of Fn, and you're
+#               always back on that row. They don't stay if you used Fn with something: the bar, or a key,
+#               such as for Page Down. fnstrip asks your desktop whether there was any input (not which),
+#               so moving the pointer counts too. Tried on Hyprland; if yours can't say, only the bar
+#               counts. `fnstrip --check` tells. Also above the first [[extras]].
+#
+# startup_animation = "on" (default: a light show with the fnstrip logo when the renderer
+#               starts; a touch or Fn skips it) or "off". Also above the first [[extras]].
+#
+# The About page (double-tap Fn and hold, then tap About; it also opens by itself when you save
+# a change here) shows the version and whether this file has a mistake or has changed,
+# and has the tools: Restart (to apply changes to this file, such as a new one from the
+# project page) and Screensaver (see below). The old debug_gestures setting is no longer
+# needed; it's still accepted, and does nothing.
+#
+# temperature_unit = "c" (default) or "f": the temperature meter in °C or °F. Also above the
+#               first [[extras]].
+#
+# locked_status = "auto" (default), "off", or a command: how fnstrip knows that the computer is
+#               locked. While it is, the bar shows a padlock, and only Esc and the sliders work,
+#               and F1-F12 while Fn is held: no buttons of yours, rows, media buttons or About page.
+#               While a Touch ID prompt shows (on Omarchy, whenever the locked screen is on), neither
+#               the volume nor F1-F12, until you tap its X. "auto"
+#               asks Hyprland (0.57 can say; tried on Omarchy), or else logind, which only knows if
+#               your lock screen tells it. To find out, lock the screen: is there a padlock on the
+#               bar? If not, give a command that exits 0 while it's locked and 1 while it isn't,
+#               within half a second. It runs once a second, and before each tap that runs something.
+#               For example (none of these tried yet):
+#                 locked_status = "pidof -q swaylock"      (Sway and others, with swaylock)
+#                 locked_status = "pidof -q hyprlock"      (hyprlock, on an older Hyprland)
+#                 locked_status = "pidof -q i3lock"        (i3)
+#               "off" never locks the bar: then anyone at the computer can use your buttons.
+#               Also above the first [[extras]].
+#
+# locked_clock = "%H:%M" (default): the locked bar's clock, in the format of the `date` command.
+#               "%-I:%M %p" is 2:05 PM, "%a %-d %b  %H:%M" has the date too; "off" shows none.
+#               Also above the first [[extras]].
+#
+# The bar's screensaver. The easy way is on the bar: double-tap Fn and hold, tap About, then Screensaver,
+# to try them, choose one and its colours, and turn it on. The bar never writes to this file: it
+# keeps that choice in ~/.local/state/fnstrip/screensaver. Whichever changed last counts, the bar or
+# the screensaver and screensaver_colors settings here; `fnstrip --check` says which it is.
+# A button can open that page too:
+#               [[extras]]
+#               icon = "custom"
+#               label = "Screensaver"
+#               opens = "screensaver"
+#
+# screensaver = "off" (default), "plasma", "ribbons", "starfield", "fire" or "omarchy": what the
+#               bar shows while your desktop's screensaver runs. It starts and ends with it; a dark
+#               screen, the lock and a Touch ID prompt come first. A touch or Fn brings the bar back, and presses nothing.
+#               With touch_activity = "auto", it ends Omarchy's screensaver too.
+#               The first four can have a speed, from 0.1 to 8: "plasma:2" is twice as fast.
+#               "omarchy" shows the text of Omarchy's screensaver, yours if you changed it, under the
+#               same effects. It needs ttfx, which Omarchy has; without it, it's plasma.
+#               Also above the first [[extras]].
+#
+# screensaver_colors = "auto" (default: each its own), "rainbow", "ocean", "sunset", "theme" (the
+#               bar's theme, with your own [colors]), or colours of your own with spaces between
+#               them, such as "#1a1b26 #7aa2f7 #bb9af7". For all but "omarchy". Also above the
+#               first [[extras]].
+#
+# screensaver_effects = "auto" (default) or the only effects "omarchy" may show, with spaces between
+#               them, such as "rain:3 beams waves". `ttfx --help` lists them. A number, up to 8,
+#               makes one faster. "auto" is a choice of those that look good on the bar.
+#               Also above the first [[extras]].
+#               To see what one costs in CPU, and how smoothly it runs, or compare some:
+#                 fnstrip --measure "plasma:2 ocean" "rain:3 beams"
+#               To try any of this without a restart, write it to a file, and delete the file to end it:
+#                 echo "plasma:2 ocean" > $XDG_RUNTIME_DIR/fnstrip-saver
+#                 echo "rain:3 beams" > $XDG_RUNTIME_DIR/fnstrip-saver
+#                 rm $XDG_RUNTIME_DIR/fnstrip-saver
+#
+# screensaver_status = "auto" (default) or a command: how fnstrip knows that your desktop's
+#               screensaver is running. "auto" asks Hyprland whether something called a
+#               screensaver is showing, such as Omarchy's. On other desktops, give a command that exits 0
+#               while it runs and 1 while it doesn't, within half a second. It runs once a second,
+#               and four times a second meanwhile. For example (not tried yet):
+#                 screensaver_status = "xscreensaver-command -time | grep -q 'screen blanked'"
+#               Also above the first [[extras]].
+#
+# dark_with_screen = "on" (default) or "off": the bar goes dark while the screen is off. If it's
+#               ever dark while the screen is on, "off" keeps it lit (and please report it).
+#               COMPATIBILITY.md, on fnstrip's GitHub page, says what this, locked_status and
+#               touch_activity do on which desktop. Also above the first [[extras]].
+#
+# touch_activity = "auto" (default), "off", or a command: touching the bar counts as using the
+#               computer, so the screensaver, the lock and the screen turning off wait, and a dark
+#               screen comes back on. "auto" does that on Hyprland (tried on Omarchy), and nothing on
+#               other desktops: there, give a command that says so, which runs once a second during
+#               a touch and may take half a second. For example (none of these tried yet):
+#                 touch_activity = "xset s reset"          (X11)
+#                 touch_activity = "busctl --user call org.freedesktop.ScreenSaver /ScreenSaver org.freedesktop.ScreenSaver SimulateUserActivity"   (KDE)
+#               "off": as if nobody touched it. Also above the first [[extras]].
+#
+# bar_brightness = 100 (default): how bright the bar is, in percent, from 1 to 100. The Touch Bar has no
+#               brightness that fnstrip can set, so everything is drawn darker, which on its kind
+#               of panel (OLED) is less light and less wear. Below about 20 it's hard to read by day.
+#               Touch ID prompts keep their full brightness. Also above the first [[extras]].
+#
+# dim_after = "60s" (default), another time such as "5m", or "off": without a key, the trackpad or the bar
+#               being used for so long, the bar dims. Any of them brings it back at once, and a touch on
+#               a dimmed bar presses its button as usual. It needs a desktop that says when there's no
+#               input: Hyprland does (fnstrip --check says whether yours does); without, it never dims.
+#               Also above the first [[extras]].
+#
+# dim_brightness = 40 (default): what it dims to, in percent, on the same scale as bar_brightness. If it isn't
+#               below bar_brightness, the bar doesn't dim. Also above the first [[extras]].
+#
+# theme = "default", "pastel", "mono" or "rainbow": the colours of the whole bar, meters
+#               and spectra included (mono is grey throughout, the camera too; pastel and
+#               rainbow give every button its own colour). Also above the first [[extras]].
+#
+# [colors]: optional, overrides single colours of the theme, as "#rrggbb": background,
+#               plate, pressed, label, dim (muted or off icons), lit and lit_pressed (buttons
+#               that are on), fill and muted (slider fills). For example:
+#
+#   theme = "mono"
+#   [colors]
+#   lit = "#c0392b"
+#
+# [[extras]]: buttons of the extras row (double-tap Fn; it stays until you tap Fn),
+# up to 10.
+#   icon    = camera | mic | vpn  (toggles, left after Esc, in this order; each has an on
+#             and an off look; lit, the camera shows its picture, the mic a spectrum and the
+#             vpn a traffic graph with its rates)
+#           | cpu | mem | disk | net | battery | temp | fan  (meters, at the right end: a
+#             live graph and value; the battery fills to its charge, its icon shows quarters
+#             and a bolt while on power, green on power, amber at 20% and red at 10%, with
+#             the time to empty or full; temp is the CPU package in °C or °F, red within 20 °C of
+#             critical; fan is the first two fans' rpm, as lines on one scale from just
+#             under the lowest fan minimum to the highest maximum)
+#           | custom  (your own values as text and bars, at the right end: see "Custom
+#             buttons" below)
+#   command = run with `sh -c` when tapped (optional for meters and custom buttons, which are
+#             buttons too: for example, command = "xterm -e btop" on cpu opens btop, with
+#             your terminal in xterm's place)
+#   hold_command = optional; run with `sh -c` when you hold the button for half a second,
+#             instead of `command`. For example, on the mic: hold_command = "pavucontrol"
+#   double_tap_command = optional; run with `sh -c` on two quick taps. One tap on this button
+#             then waits 0.3 seconds, to see if another comes. Holding doesn't slow a tap down
+#             Both also work with `opens`, and by themselves
+#   opens   = "NAME": a tap shows another row instead (see "More rows" below)
+#   status  = optional; run with `sh -c` while the row shows (every second) and after a
+#             tap. Exit 0 lights the button (green plate, "on" icon). Without it the
+#             button is never lit.
+#   at_login = optional; run with `sh -c` once after each login, not when fnstrip restarts. To
+#             start with the mic on, say (see "Common swaps" below). It's tried again for half a
+#             minute until it exits 0, as the sound system may still be starting
+#   interface = for vpn and net: the network interface to graph (vpn: default wg0;
+#             net: default every interface of a device that is up)
+#   side    = "left" (after Esc) or "right" (the right end): moves a button from its usual end
+# Commands run as you, with the t1-touchbar.service environment, and your desktop's if that started later.
+#
+# Examples (see contrib/t1-webcam for the camera's service and script; the VPN command is
+# yours to supply):
+#
+#   [[extras]]
+#   icon = "camera"
+#   command = "webcam toggle"
+#   status = "systemctl --user --quiet is-active t1-webcam.service"
+#
+#   [[extras]]
+#   icon = "vpn"
+#   command = "my-vpn-toggle"
+#   status = "test -e /sys/class/net/wg0"
+#
+# The VPN button works with any VPN: fnstrip reads no output. `command` toggles it (its
+# output is ignored), `status` says whether it's up (exit 0 = lit), and `interface` names
+# its network interface for the traffic graph (`ip link` lists them). For example:
+#
+#   WireGuard:      command = "if [ -e /sys/class/net/wg0 ]; then wg-quick down wg0; else wg-quick up wg0; fi"
+#                   status = "test -e /sys/class/net/wg0"         interface = "wg0"
+#   NetworkManager: command = "if nmcli -t -f NAME connection show --active | grep -qx Work; then nmcli connection down Work; else nmcli connection up Work; fi"
+#                   status = "nmcli -t -f NAME connection show --active | grep -qx Work"
+#                   interface = "tun0" (OpenVPN; WireGuard connections use their own name)
+#   Tailscale:      command = "tailscale status >/dev/null && tailscale down || tailscale up"
+#                   status = "tailscale status >/dev/null"         interface = "tailscale0"
+#
+# (wg-quick needs root; NetworkManager can bring WireGuard up and down as you.)
+#
+# Custom buttons (icon = "custom") show values from a file or a command, with no code:
+#
+#   source  = a file to read (`~` and $VARIABLES work), or
+#   source_command = a command whose output to read (`sh -c`; at most 2 seconds, so for
+#             something slow, let a timer write a file instead), or
+#             neither, for a button whose text never changes
+#             Either is read every second while the row shows, and never otherwise. It holds
+#             JSON (an object; a value inside another is `outer.inner`, a list's first one
+#             `list.0`), or lines of `name=value` or `name: value`.
+#   label   = the text at the left: one line, or two with \n between them
+#             (any text can have the symbols ▶ ⏸ ⏹ ⏮ ⏭ ↺ too)
+#   image   = a picture at the left, or in the middle if there's nothing else: an emoji ("😀"; a single
+#             character, from the font Noto Color Emoji), or a PNG file ("~/Pictures/logo.png"). It can be
+#             a value too: "{icon}"
+#   bar1, bar2   = a bar in the upper and lower half: a number from 0 to 100
+#   text1, text2 = the text at the end of that bar, or in its place if there's no bar
+#             In all of these, {name} is a value; {name|round} rounds a number; {name|left} is the
+#             time left until a moment ("3h 5m"), given in Unix seconds or like
+#             2026-12-21T19:40:00Z; {name|percent} turns 0.25 into 25; {name|invert} is 100
+#             less the value (used, from what's left). {name|percent|invert} does both, in
+#             that order. A value that isn't there shows as `--`.
+#   warn, alert = a bar turns amber, or red, from this percentage
+#   stale   = "15m" (or "90s", "2h", "1d"): a file older than this shows in grey. So do the last
+#             values when the source can't be read.
+#   every   = "30s": how long to wait between runs of source_command
+#   status  as for the other buttons: a lit custom button has a green plate
+#
+# `fnstrip --check` shows what each custom button reads, and if a value isn't there, which are.
+#
+# Free space on /:
+#
+#   [[extras]]
+#   icon = "custom"
+#   source_command = "df -h --output=pcent,avail / | awk 'NR==2 {print \"used=\" $1; print \"free=\" $2}'"
+#   label = "Disk"
+#   bar1 = "{used}"
+#   text2 = "{free} free"
+#   warn = 80
+#   alert = 95
+#
+# Claude Code's usage: the model, then the 5-hour and weekly limits with the time until each
+# resets (Claude Code only gives the limits on its subscription plans). Claude Code hands
+# these to its status line command, which can keep a copy for fnstrip. In
+# ~/.claude/settings.json (or, if you have a status line script, start it with
+# `input=$(tee "$XDG_RUNTIME_DIR/claude-status.json")` and use $input from there):
+#
+#   "statusLine": {
+#     "type": "command",
+#     "command": "tee \"$XDG_RUNTIME_DIR/claude-status.json\" >/dev/null; echo Claude",
+#     "refreshInterval": 60
+#   }
+#
+# and here:
+#
+#   [[extras]]
+#   icon = "custom"
+#   source = "$XDG_RUNTIME_DIR/claude-status.json"
+#   label = "{model.display_name}"
+#   bar1 = "{rate_limits.five_hour.used_percentage}"
+#   text1 = "{rate_limits.five_hour.resets_at|left}"
+#   bar2 = "{rate_limits.seven_day.used_percentage}"
+#   text2 = "{rate_limits.seven_day.resets_at|left}"
+#   warn = 75
+#   alert = 95
+#   stale = "15m"
+#
+# More rows: each file in ~/.config/fnstrip/rows/ that ends in .toml is another row of
+# [[extras]] buttons, up to 10 in each. To choose one, double-tap Fn and hold: that shows a menu of
+# them, with About at the right end. A single tap of Fn
+# leaves. Any name will do but main.toml, up to 10 rows; a number in front (02-radio.toml)
+# only sets the order. `opens = "radio"` on a button shows the row in that file, and
+# `opens = "main"` the one in this file. fnstrip notices files added, changed or removed, and
+# offers a Restart to apply them.
+# Subrows: a folder with a row's name holds rows of its own, up to 10. rows/agents/01-claude.toml goes
+# with rows/agents.toml (or 03-agents.toml), and opens = "agents/claude" shows it. Only buttons open
+# them: they aren't in the menu. One tap of Fn (or a tap on the back button) goes back up, and another
+# leaves. There are no subrows of subrows. main/ is the folder for this file's own row.
+# There are no rows to begin with; for some to copy, see
+# https://github.com/acmccubbin/fnstrip/tree/main/examples/rows
+# One setting is only for these files, above the buttons:
+#   title = "NAME": what the menu calls this row (by default, the file's name). About 16 letters fit
+#           on a line, and it can have two; a longer one is cut short with "…"
+# (menu = true, which made the menu up to 0.7.0, isn't needed any more.)
+#
+# Commands depend on your setup. Common swaps (any toggle icon can use any of them):
+#
+#   Mic mute, PipeWire (the default below):
+#                   command = "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"
+#                   status = "! wpctl get-volume @DEFAULT_AUDIO_SOURCE@ | grep -q MUTED"
+#   Mic mute, PulseAudio:
+#                   command = "pactl set-source-mute @DEFAULT_SOURCE@ toggle"
+#                   status = "LC_ALL=C pactl get-source-mute @DEFAULT_SOURCE@ | grep -q 'Mute: no'"
+#   Mic on at each login, PipeWire (for muted: 1 for the 0, and grep -q MUTED):
+#                   at_login = "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 0; wpctl get-volume @DEFAULT_AUDIO_SOURCE@ | grep -qx 'Volume: [0-9.]*'"
+#   Do not disturb, mako:  command = "makoctl mode -t do-not-disturb"
+#                          status = "makoctl mode | grep -q do-not-disturb"
+#   Do not disturb, dunst: command = "dunstctl set-paused toggle"
+#                          status = "dunstctl is-paused | grep -q true"
+#   Do not disturb, SwayNC: command = "swaync-client -d"
+#                           status = "swaync-client -D | grep -q true"
+#
+# Try a command in a terminal first: if it works there, it works on the bar. The status
+# command must exit 0 exactly when the button should be lit (`echo $?` shows it).
+
+default_row = "controls"
+
+[[extras]]
+# Lit while the mic is live; struck through when muted.
+icon = "mic"
+command = "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"
+status = "! wpctl get-volume @DEFAULT_AUDIO_SOURCE@ | grep -q MUTED"
+
+[[extras]]
+# Graphs: user (bottom) and system CPU time.
+icon = "cpu"
+
+[[extras]]
+# Graphs: memory in use (bottom) and page cache.
+icon = "mem"
+
+[[extras]]
+# Graphs: bytes read (bottom) and written per second, scaled to the recent peak.
+icon = "disk"
+
+[[extras]]
+# Graphs: bytes received (bottom) and sent per second, scaled to the recent peak.
+icon = "net"
+
+[[extras]]
+# Fills to the charge; green with a bolt while on power.
+icon = "battery"

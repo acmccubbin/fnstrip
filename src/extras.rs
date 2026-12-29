@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::config::ExtraConfig;
+use crate::config::{ExtraConfig, Press};
 use crate::custom::{self, Face, Reader};
 use crate::framebuffer::Rectangle;
 use crate::live::{AudioFeed, AudioSource, CameraPreview};
@@ -44,7 +44,7 @@ const LOGIN_RETRY: Duration = Duration::from_secs(2);
 const METER_INTERVAL: Duration = Duration::from_millis(250);
 enum Request {
     Visible(bool),
-    Run(usize),
+    Run(usize, Press),
     Refresh,
 }
 
@@ -120,8 +120,8 @@ impl Extras {
         let _ = self.requests.send(Request::Visible(visible));
     }
 
-    pub fn run(&self, index: usize) {
-        let _ = self.requests.send(Request::Run(index));
+    pub fn run(&self, index: usize, press: Press) {
+        let _ = self.requests.send(Request::Run(index, press));
     }
 
     /// The last probed state, bit `i` for button `i`.
@@ -159,14 +159,13 @@ impl Worker {
                         continue;
                     }
                 }
-                Ok(Request::Run(index)) => {
+                Ok(Request::Run(index, press)) => {
                     let Some(button) = self.buttons.get(index) else {
                         continue;
                     };
-                    if button.command.is_empty() {
+                    let Some(command) = button.command_for(press).map(str::to_owned) else {
                         continue;
-                    }
-                    let command = button.command.clone();
+                    };
                     let requests = self.requests.clone();
                     thread::spawn(move || {
                         run_command(&command);
@@ -244,6 +243,7 @@ fn next_sample(last: Option<Instant>, now: Instant) -> Option<Instant> {
 fn shell(command: &str) -> Command {
     let mut shell = Command::new("sh");
     shell.arg("-c").arg(command).stdin(Stdio::null());
+    crate::desktop_env::give(&mut shell);
     shell
 }
 

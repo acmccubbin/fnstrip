@@ -26,18 +26,20 @@ use crate::about::{AboutButton, AboutPage, Tone};
 use crate::activity::Activity;
 use crate::bar_saver::{BarSaver, SaverWatch};
 use crate::brightness::{self, Light};
-use crate::config::{Config, SaverArt};
+use crate::config::{Config, Press, SaverArt};
 use crate::desktop_provider::{DesktopAction, DesktopCapabilities, DesktopProvider, DesktopState};
+use crate::dimming::{self, Dimming};
 use crate::extras::{Extras, LiveFaces};
 use crate::framebuffer::Xrgb8888Frame;
 use crate::gesture::{DisplayContact, GestureEngine, GestureSettings};
-use crate::input_watch::InputWatch;
+use crate::input_watch::{IdleWatch, InputWatch};
 use crate::intro::Intro;
 use crate::lock::{Facts, LockWatch, SleepWatch};
 use crate::locked_bar::{self, Opening, Padlock};
 use crate::measure::Frames;
 use crate::media::MediaWatch;
 use crate::overlay_state::{OverlayState, OverlayWatcher};
+use crate::row_request;
 use crate::saver_choice::{self, Choice};
 use crate::saver_page::{SaverButton, SaverPage};
 use crate::stock_slice::{
@@ -103,6 +105,10 @@ const FN_DOUBLE_TAP_GAP: Duration = Duration::from_millis(300);
 /// Holding the second press of a double-tap this long shows the menu of rows:
 /// longer than any tap, so a plain double-tap never flashes it.
 const FN_MENU_HOLD: Duration = Duration::from_millis(350);
+/// A button of yours held this long runs its `hold_command`.
+const BUTTON_HOLD: Duration = Duration::from_millis(500);
+/// A second tap within this of the first runs its `double_tap_command`.
+const BUTTON_DOUBLE_TAP_GAP: Duration = Duration::from_millis(300);
 /// Fn held by itself this long keeps its row once it's let go (`fn_hold = "stay"`): what someone
 /// who counts to one gets to, at the least.
 const FN_STAY_HOLD: Duration = Duration::from_millis(800);
@@ -223,6 +229,7 @@ pub fn run_forever(provider_path: Option<&Path>) -> ! {
         lock: LockWatch::start(&config.locked_status, &config.locked_clock).map(Arc::new),
         activity: Activity::start(&config.touch_activity).map(Arc::new),
         saver: SaverWatch::start(config.screensaver_status.clone()).map(Arc::new),
+        idle: config.dim_after.and_then(IdleWatch::start).map(Arc::new),
     };
     let mut media = MediaWatch::start().map(Arc::new);
     let mut delay = INITIAL_RECONNECT_DELAY;
@@ -460,6 +467,7 @@ struct Watchers {
     lock: Option<Arc<LockWatch>>,
     activity: Option<Arc<Activity>>,
     saver: Option<Arc<SaverWatch>>,
+    idle: Option<Arc<IdleWatch>>,
 }
 
 fn run_once(
@@ -495,6 +503,12 @@ fn run_once(
     session.lock.clone_from(&watchers.lock);
     session.activity.clone_from(&watchers.activity);
     session.dark_with_screen = config.dark_with_screen;
+    session.dimming = Dimming::new(
+        config.bar_brightness,
+        config.dim_brightness,
+        config.dim_after,
+    );
+    session.idle_watch.clone_from(&watchers.idle);
     session.saver_watch.clone_from(&watchers.saver);
     session.saver_saved = saver_choice::path();
     session.saver_choice = session
@@ -513,6 +527,7 @@ fn run_once(
     let clock = Instant::now();
 
     let mut trigger_polled = Duration::ZERO;
+    let mut row_polled = Duration::ZERO;
     let mut sleep = SleepWatch::new();
     loop {
         crate::record::poll();
@@ -527,6 +542,12 @@ fn run_once(
         }
         if session.restart_requested {
             return Ok(SessionEnd::Restart);
+        }
+        if clock.elapsed().saturating_sub(row_polled) >= row_request::POLL {
+            row_polled = clock.elapsed();
+            if let Some(request) = row_request::take() {
+                row_request::answer(&request, &session.show_row(request.row.as_deref()));
+            }
         }
         if let Some(state) = provider.and_then(DesktopProvider::take_latest) {
             session.set_desktop_state(state);
@@ -825,6 +846,18 @@ enum PendingRequest {
     HardwareAction(Option<DesktopAction>),
 }
 
+/// A row and a button of it.
+type RowButton = (usize, usize);
+
+/// What `hold_command` and `double_tap_command` need to know, in session time.
+#[derive(Clone, Copy, Debug, Default)]
+struct Presses {
+    /// The button under a finger, and since when.
+    down: Option<(RowButton, Duration)>,
+    /// A tapped button that may get a second tap, and until when.
+    waiting: Option<(RowButton, Duration)>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct InFlightFrame {
     frame_id: u64,
@@ -904,6 +937,7 @@ struct RendererSession {
     keyboard_dark: Option<u8>,
     /// The current press of Fn, watched for keys.
     fn_watch: Option<InputWatch>,
+    presses: Presses,
     activity: Option<Arc<Activity>>,
     /// The bar's screensaver, whether it's on, and what says when it's time.
     saver: BarSaver,
@@ -925,6 +959,8 @@ struct RendererSession {
     saver_since: Option<Duration>,
     /// A touch or Fn ended the bar's; the next one comes with the desktop's next.
     saver_dismissed: bool,
+    dimming: Dimming,
+    idle_watch: Option<Arc<IdleWatch>>,
     /// The `dark_with_screen` setting.
     dark_with_screen: bool,
     /// Reads a light's level.
@@ -1073,6 +1109,8 @@ impl RendererSession {
             measured: None,
             saver_since: None,
             saver_dismissed: false,
+            dimming: Dimming::new(100, 40, None),
+            idle_watch: None,
             dark_with_screen: true,
             // Tests don't depend on the screen of the computer they run on.
             screen: if cfg!(test) {
@@ -1086,6 +1124,7 @@ impl RendererSession {
             touches: Vec::new(),
             touches_changed: Duration::ZERO,
             activity_told: None,
+            presses: Presses::default(),
             volume_set_at: None,
             stock_submitted: None,
             repeated: REPEATS.len(),
@@ -1323,6 +1362,9 @@ impl RendererSession {
             ));
         }
         self.note_touches(&frame.contacts);
+        if frame.fn_pressed || !self.touches.is_empty() {
+            self.dimming.used(self.now);
+        }
         // A press of Fn that ends one of these does nothing else.
         let fn_used = frame.fn_pressed
             && !self.input.fn_pressed
@@ -1403,6 +1445,7 @@ impl RendererSession {
             self.fn_watch = InputWatch::start();
         }
         self.sync_row();
+        self.follow_press();
         Ok(outcome)
     }
 
@@ -1446,6 +1489,15 @@ impl RendererSession {
         {
             self.tell_activity();
         }
+    }
+
+    /// Dims the bar when nobody's using the computer, and brings its light back.
+    fn advance_dimming(&mut self) {
+        if !self.touches.is_empty() || self.input.fn_pressed {
+            self.dimming.used(self.now);
+        }
+        let idle = self.idle_watch.as_ref().is_some_and(|watch| watch.idle());
+        self.dirty |= self.dimming.advance(self.now, idle);
     }
 
     fn tell_activity(&mut self) {
@@ -2179,7 +2231,7 @@ impl RendererSession {
     fn render_intro(&mut self, slot: BufferSlot) -> Result<(), BuiltinRendererError> {
         let pixels = match slot {
             BufferSlot::Primary => {
-                self.render()?;
+                self.compose()?;
                 self.intro_base.clear();
                 self.intro_base.extend_from_slice(self.frame.as_mut_slice());
                 self.frame.as_mut_slice()
@@ -2193,6 +2245,7 @@ impl RendererSession {
         if let Some(intro) = self.intro.as_mut() {
             intro.draw(pixels, self.now);
         }
+        dimming::darken(pixels, self.dimming.scale(self.overlay_opacity, false));
         self.intro_drawn = Some(self.now);
         self.shown = None;
         Ok(())
@@ -2201,7 +2254,7 @@ impl RendererSession {
     /// Whether the freshly rendered stock frame differs from what the panel shows, and
     /// records it as shown. Stock frames always go whole (empty damage): the panel stalls
     /// ~1 s (appletbdrm -110) on a few percent of partial updates of every shape we tried,
-    /// and never on a full frame (see LEARNINGS.md).
+    /// and never on a full frame.
     fn stock_changed(&mut self) -> bool {
         let next = self.frame.as_mut_slice();
         match &mut self.shown {
@@ -2286,8 +2339,16 @@ impl RendererSession {
             .map_err(|_| BuiltinRendererError::Frame)
     }
 
-    /// The bar as it is, or while it unlocks, a moment of that.
+    /// What the panel shows: the bar, as bright as it's set to be.
     fn render(&mut self) -> Result<(), BuiltinRendererError> {
+        self.compose()?;
+        let scale = self.dimming.scale(self.overlay_opacity, self.saver_shows());
+        dimming::darken(self.frame.as_mut_slice(), scale);
+        Ok(())
+    }
+
+    /// The bar as it is, or while it unlocks, a moment of that.
+    fn compose(&mut self) -> Result<(), BuiltinRendererError> {
         let opening = match self.opening {
             Some(OpeningBar::Since(at)) if !self.display_off => {
                 Opening::at(self.now.saturating_sub(at))
@@ -2535,7 +2596,7 @@ impl RendererSession {
     /// A tap on something that only a row of extras buttons has.
     fn row_action(&mut self, action: StockAction) {
         match action {
-            StockAction::Extra(index) => self.tap_extra(usize::from(index)),
+            StockAction::Extra(index) => self.tapped_extra(usize::from(index)),
             StockAction::Back => {
                 self.input.fn_taps.row = self.input.fn_taps.parent(self.row);
                 self.sync_row();
@@ -2546,6 +2607,88 @@ impl RendererSession {
         }
     }
 
+    /// A tap on the current row's button `index`. With a `double_tap_command` it's the second of
+    /// two, or it waits for one.
+    fn tapped_extra(&mut self, index: usize) {
+        let this = (self.row, index);
+        if self.presses.waiting.map(|(tapped, _)| tapped) == Some(this) {
+            self.presses.waiting = None;
+            self.rows[self.row].extras.run(index, Press::DoubleTap);
+            return;
+        }
+        self.finish_tap();
+        if self.has_command(index, Press::DoubleTap) {
+            self.presses.waiting = Some((this, self.now.saturating_add(BUTTON_DOUBLE_TAP_GAP)));
+        } else {
+            self.tap_extra(index);
+        }
+    }
+
+    fn has_command(&self, index: usize, press: Press) -> bool {
+        self.rows
+            .get(self.row)
+            .and_then(|row| row.extras.buttons().get(index))
+            .is_some_and(|button| button.command_for(press).is_some())
+    }
+
+    /// The tap that waited for a second one was just a tap.
+    fn finish_tap(&mut self) {
+        let Some(((row, index), _)) = self.presses.waiting.take() else {
+            return;
+        };
+        if self.check_lock() {
+            return;
+        }
+        if row == self.row {
+            self.tap_extra(index);
+        } else if let Some(row) = self.rows.get(row) {
+            // Fn chose another row meanwhile, so only a command still makes sense.
+            row.extras.run(index, Press::Tap);
+        }
+    }
+
+    /// Notes which button is pressed, and since when.
+    fn follow_press(&mut self) {
+        let button = match self.input.pressed() {
+            Some(StockAction::Extra(index)) if !self.input.gestures.is_dragging() => {
+                Some((self.row, usize::from(index)))
+            }
+            _ => None,
+        };
+        if self.presses.down.map(|(down, _)| down) != button {
+            self.presses.down = button.map(|button| (button, self.now));
+        }
+    }
+
+    /// Runs the command of a button that's been held long enough, and of a tap that no second
+    /// one followed.
+    fn advance_presses(&mut self) {
+        self.follow_press();
+        let down = self.presses.down;
+        if let Some((tapped, until)) = self.presses.waiting
+            && self.now >= until
+            && down.map(|(down, _)| down) != Some(tapped)
+        {
+            self.finish_tap();
+        }
+        if let Some(((_, index), since)) = down
+            && self.now.saturating_sub(since) >= BUTTON_HOLD
+            && self.has_command(index, Press::Hold)
+        {
+            // A tap before it was one of its own.
+            self.finish_tap();
+            // Its plate goes dark: that's how the finger knows. Letting go does nothing more.
+            self.input.cancel_touches();
+            self.presses.down = None;
+            self.dirty = true;
+            if !self.check_lock()
+                && let Some(row) = self.rows.get(self.row)
+            {
+                row.extras.run(index, Press::Hold);
+            }
+        }
+    }
+
     /// A tap on the current row's button `index`: opens its row, or runs its command.
     fn tap_extra(&mut self, index: usize) {
         let Some(row) = self.rows.get(self.row) else {
@@ -2553,18 +2696,49 @@ impl RendererSession {
         };
         let button = row.extras.buttons().get(index);
         let Some(name) = button.and_then(|button| button.opens.as_deref()) else {
-            row.extras.run(index);
+            row.extras.run(index, Press::Tap);
             return;
         };
-        if let Some(target) = self.rows.iter().position(|row| row.name == name) {
+        if let Some(target) = self.row_called(name) {
             self.input.fn_taps.row = Some(target);
-            self.sync_row();
-        } else if name == crate::config::MENU_ROW {
-            self.input.fn_taps.row = self.input.fn_taps.menu;
             self.sync_row();
         } else if name == crate::config::SAVER_ROW {
             self.open_saver_page(false);
         }
+    }
+
+    /// The row with this name, or the menu, unless a row has that name.
+    fn row_called(&self, name: &str) -> Option<usize> {
+        let named = self.rows.iter().position(|row| row.name == name);
+        named.or_else(|| {
+            let menu = self.input.fn_taps.menu;
+            menu.filter(|_| name == crate::config::MENU_ROW)
+        })
+    }
+
+    /// `fnstrip --row`: shows this row, which stays as if Fn or a button had chosen it, or with
+    /// none, leaves the one that shows. Not on a locked bar, which keeps the row it had.
+    fn show_row(&mut self, name: Option<&str>) -> Result<(), String> {
+        if self.check_lock() {
+            return Err("the screen is locked, or can't be asked, so the bar is too".to_owned());
+        }
+        let wanted = name
+            .map(|name| {
+                self.row_called(name).ok_or_else(|| {
+                    let names: Vec<&str> = self.rows.iter().map(|row| row.name.as_str()).collect();
+                    format!("no row called `{name}` (there are: {})", names.join(", "))
+                })
+            })
+            .transpose()?;
+        self.close_about();
+        // A finger that's down, or a tap of Fn begun before, isn't for what shows now.
+        self.input.cancel_touches();
+        self.input.fn_taps.stays = false;
+        self.input.fn_taps.forget_taps();
+        self.input.fn_taps.row = wanted;
+        self.sync_row();
+        self.dirty = true;
+        Ok(())
     }
 
     /// Shows the row of extras buttons that Fn or a button chose, if it isn't the current
@@ -2746,6 +2920,8 @@ impl RendererSession {
             self.saver.rest();
         }
         self.advance_menu();
+        self.advance_presses();
+        self.advance_dimming();
         self.advance_activity();
         // Once the bar shows: a changed config file waits until then.
         if !self.display_off
@@ -2852,6 +3028,8 @@ impl RendererSession {
             && self.opening.is_none()
             && self.input.is_idle()
             && self.input.repeat.is_none()
+            && self.presses.waiting.is_none()
+            && !self.dimming.fading()
             // Held, it may show the menu.
             && !self.input.fn_pressed
             && self.overlay_opacity == self.overlay_target_opacity
@@ -3629,6 +3807,7 @@ const fn action_key(action: StockAction) -> Option<KeyCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use crate::config::{RowConfig, RowSettings};
 
@@ -4764,6 +4943,307 @@ mod tests {
             &[(31_000, false, Some(first)), (31_080, false, None)],
         );
         assert_eq!(session.row, 3);
+    }
+
+    #[test]
+    fn a_row_shown_from_outside_stays_until_fn_as_any_other() {
+        let mut session = menu_session();
+        let fn_tap = |at: u64| [(at, true, None), (at + 80, false, None)];
+        let shown = |session: &RendererSession| {
+            let showing = session.input.fn_taps.row;
+            showing.map(|row| (session.rows[row].name.clone(), session.row == row))
+        };
+        for name in ["main", "menu", "a", "b/sub"] {
+            assert_eq!(session.show_row(Some(name)), Ok(()));
+            assert_eq!(shown(&session), Some((name.to_owned(), true)));
+            assert_eq!(session.input.layer(), Layer::Extras);
+        }
+        // Fn leaves it as if a button had opened it: up from a subrow, then to the controls.
+        play(&mut session, &fn_tap(2_000));
+        assert_eq!(shown(&session), Some(("b".to_owned(), true)));
+        play(&mut session, &fn_tap(4_000));
+        assert_eq!(session.input.layer(), Layer::Controls);
+
+        // One that isn't there changes nothing, and says which are.
+        session.show_row(Some("a")).unwrap();
+        let problem = session.show_row(Some("nope")).unwrap_err();
+        assert!(problem.contains("main, menu, a, b, b/sub"), "{problem}");
+        assert_eq!(shown(&session), Some(("a".to_owned(), true)));
+        session.show_row(None).unwrap();
+        assert_eq!(session.input.layer(), Layer::Controls);
+        session.show_row(None).unwrap();
+
+        // From the F-keys that stay, and one tap leaves it again.
+        session.input.fn_taps.hold_stays = true;
+        play(&mut session, &[(6_000, true, None), (7_500, false, None)]);
+        assert_eq!(session.input.layer(), Layer::Function);
+        session.show_row(Some("a")).unwrap();
+        assert_eq!(session.input.layer(), Layer::Extras);
+        play(&mut session, &fn_tap(9_000));
+        assert_eq!(session.input.layer(), Layer::Controls);
+    }
+
+    /// A finger on the bar when another row comes must not press that row's button.
+    #[test]
+    fn a_row_shown_under_a_finger_isnt_pressed_by_it() {
+        let mut session = menu_session();
+        session.show_row(Some("b")).unwrap();
+        let button = session.stock.extra_bounds(0).expect("a button").x + 40;
+        session.show_row(Some("a")).unwrap();
+        play(&mut session, &[(1_000, false, Some(button))]);
+        session.show_row(Some("b")).unwrap();
+        play(
+            &mut session,
+            &[(1_050, false, Some(button)), (1_100, false, None)],
+        );
+        assert_eq!(session.row, 3, "it opened nothing");
+        play(
+            &mut session,
+            &[(2_000, false, Some(button)), (2_080, false, None)],
+        );
+        assert_eq!(session.row, 4, "a new tap does");
+    }
+
+    /// A session with buttons that log which of their commands ran: `0` has all three, `1` only
+    /// `command`, `2` a tap that opens row `a`, and a double-tap.
+    struct Pressed {
+        session: RendererSession,
+        connection: HardwareConnection,
+        log: std::path::PathBuf,
+        ms: u64,
+        _service: OwnedFd,
+    }
+
+    impl Pressed {
+        fn new(name: &str) -> Self {
+            let log =
+                std::env::temp_dir().join(format!("fnstrip-press-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_file(&log);
+            let run = |what: &str| format!("\"echo {what} >> '{}'\"", log.display());
+            let text = format!(
+                "[[extras]]\nicon = \"mic\"\ncommand = {}\nhold_command = {}\ndouble_tap_command = {}\n\
+                 [[extras]]\nicon = \"camera\"\ncommand = {}\n\
+                 [[extras]]\nicon = \"vpn\"\nopens = \"a\"\ndouble_tap_command = {}\n",
+                run("tap"),
+                run("hold"),
+                run("double"),
+                run("other"),
+                run("open-double")
+            );
+            let rows = [
+                ("main", text.as_str()),
+                ("a", "[[extras]]\nicon = \"cpu\"\n"),
+            ]
+            .map(|(name, text)| {
+                let (config, problems) = Config::parse(text);
+                assert!(problems.is_empty(), "{problems:?}");
+                (name.to_owned(), Extras::start(name, config.extras))
+            });
+            let mut session = menu_session();
+            session.set_rows(&rows, false);
+            session.input.fn_taps.menu = None;
+            session.show_row(Some("main")).unwrap();
+            let (connection, service) =
+                t1_platform::seqpacket::pair_for_test().expect("socket pair");
+            Self {
+                session,
+                connection: HardwareConnection::new(connection),
+                log,
+                ms: 1_000,
+                _service: service,
+            }
+        }
+
+        /// A finger on this button, or none, and then `ms` go by, as in the main loop.
+        fn finger(&mut self, button: Option<usize>, ms: u64) {
+            let x = button.map(|index| {
+                self.session
+                    .stock
+                    .extra_bounds(u8::try_from(index).unwrap())
+                    .unwrap()
+                    .x
+                    + 40
+            });
+            self.touch(x, ms);
+        }
+
+        fn touch(&mut self, x: Option<u32>, ms: u64) {
+            self.session.now = Duration::from_millis(self.ms);
+            let contacts = x.map(|x| contact(1, x, 30)).into_iter().collect();
+            let outcome = self
+                .session
+                .observe_input(raw_input(self.ms * 1_000_000, false, contacts))
+                .expect("input");
+            for action in outcome.actions {
+                self.session
+                    .dispatch(action, &self.connection, None)
+                    .expect("dispatch");
+            }
+            for _ in 0..ms / 10 {
+                self.ms += 10;
+                self.session
+                    .advance(Duration::from_millis(self.ms), &self.connection, None)
+                    .expect("advance");
+            }
+        }
+
+        /// What ran, in any order, as each command is a process of its own.
+        fn ran(&self) -> Vec<String> {
+            thread::sleep(Duration::from_millis(250));
+            let text = std::fs::read_to_string(&self.log).unwrap_or_default();
+            let _ = std::fs::remove_file(&self.log);
+            let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+            lines.sort();
+            lines
+        }
+    }
+
+    #[test]
+    fn the_bar_dims_when_idle_and_a_touch_works_at_once() {
+        let mut bar = Pressed::new("dims");
+        let shown = |bar: &mut Pressed| {
+            bar.session.render().expect("a frame");
+            let pixels = bar.session.frame.as_mut_slice().to_vec();
+            bar.session.render().expect("a frame");
+            assert_eq!(pixels, bar.session.frame.as_mut_slice(), "drawn afresh");
+            pixels
+        };
+        let sum = |pixels: &[u8]| pixels.iter().map(|byte| u64::from(*byte)).sum::<u64>();
+        let full = shown(&mut bar);
+        bar.session.dimming = Dimming::new(50, 20, Some(Duration::from_secs(60)));
+        let half = shown(&mut bar);
+        let ratio = sum(&half) * 100 / sum(&full);
+        assert!((48..=52).contains(&ratio), "{ratio}%");
+
+        let idle = Arc::new(AtomicBool::new(true));
+        bar.session.idle_watch = Some(Arc::new(IdleWatch::saying(&idle)));
+        bar.session.dimming.used(Duration::from_secs(1));
+        bar.finger(None, 59_000);
+        assert_eq!(shown(&mut bar), half, "not yet");
+        bar.finger(None, 5_000);
+        assert!(!bar.session.dimming.fading());
+        let dim = shown(&mut bar);
+        assert!(sum(&dim) * 100 / sum(&half) < 45);
+        // The prompt shows as ever.
+        bar.session
+            .set_overlay(Some(OverlayState::Enrollment), None);
+        bar.finger(None, 1_000);
+        let prompt = shown(&mut bar);
+        bar.session.dimming = Dimming::new(100, 40, None);
+        assert_eq!(shown(&mut bar), prompt);
+        bar.session.set_overlay(None, None);
+        bar.session.dimming = Dimming::new(50, 20, Some(Duration::from_secs(60)));
+        bar.finger(None, 70_000);
+        assert_eq!(shown(&mut bar), dim);
+        // The touch that brings the light back presses its button too.
+        bar.finger(Some(1), 80);
+        bar.finger(None, 100);
+        assert_eq!(bar.ran(), ["other"]);
+        assert_eq!(shown(&mut bar), half);
+        // So does a key, which only the desktop hears.
+        bar.finger(None, 70_000);
+        assert_eq!(shown(&mut bar), dim);
+        idle.store(false, Ordering::Relaxed);
+        bar.finger(None, 20);
+        assert_eq!(shown(&mut bar), half);
+    }
+
+    #[test]
+    fn a_button_has_a_command_for_a_tap_a_hold_and_a_double_tap() {
+        let mut bar = Pressed::new("kinds");
+        // A tap waits for a second one, and only then runs.
+        bar.finger(Some(0), 80);
+        bar.finger(None, 200);
+        assert_eq!(bar.ran(), [""; 0]);
+        assert!(!bar.session.is_idle(), "it's due soon");
+        bar.finger(None, 200);
+        assert_eq!(bar.ran(), ["tap"]);
+
+        // Two are a double-tap alone, also if the second ends late; the third is a tap again.
+        for second in [80, 400] {
+            bar.finger(Some(0), 80);
+            bar.finger(None, 200);
+            bar.finger(Some(0), second);
+            bar.finger(None, 600);
+            assert_eq!(bar.ran(), ["double"], "{second}");
+        }
+        for _ in 0..3 {
+            bar.finger(Some(0), 60);
+            bar.finger(None, 60);
+        }
+        bar.finger(None, 600);
+        assert_eq!(bar.ran(), ["double", "tap"]);
+
+        // Held, it runs once, under the finger, and letting go does nothing more.
+        bar.finger(Some(0), 450);
+        assert_eq!(bar.ran(), [""; 0]);
+        bar.finger(Some(0), 1_500);
+        assert_eq!(bar.ran(), ["hold"]);
+        assert_eq!(bar.session.input.pressed(), None);
+        bar.finger(None, 600);
+        assert_eq!(bar.ran(), [""; 0]);
+        // And the next tap counts.
+        bar.finger(Some(0), 80);
+        bar.finger(None, 600);
+        assert_eq!(bar.ran(), ["tap"]);
+        // A tap and then a hold are both.
+        bar.finger(Some(0), 80);
+        bar.finger(None, 100);
+        bar.finger(Some(0), 700);
+        bar.finger(None, 600);
+        assert_eq!(bar.ran(), ["hold", "tap"]);
+    }
+
+    #[test]
+    fn a_button_without_them_runs_at_once_however_long_its_held() {
+        let mut bar = Pressed::new("plain");
+        for held in [80, 2_000] {
+            bar.finger(Some(1), held);
+            assert_eq!(bar.ran(), [""; 0]);
+            bar.finger(None, 0);
+            assert_eq!(bar.ran(), ["other"], "{held}");
+        }
+        // Another button's tap doesn't wait for the first one's second.
+        bar.finger(Some(0), 80);
+        bar.finger(None, 50);
+        bar.finger(Some(1), 80);
+        bar.finger(None, 0);
+        assert_eq!(bar.ran(), ["other", "tap"]);
+    }
+
+    #[test]
+    fn a_finger_that_slides_holds_nothing() {
+        let mut bar = Pressed::new("slides");
+        let x = bar.session.stock.extra_bounds(0).unwrap().x;
+        bar.touch(Some(x + 20), 100);
+        bar.touch(Some(x + 60), 1_500);
+        bar.finger(None, 600);
+        assert_eq!(bar.ran(), [""; 0]);
+    }
+
+    #[test]
+    fn a_button_that_opens_a_row_can_have_a_double_tap() {
+        let mut bar = Pressed::new("opens");
+        bar.finger(Some(2), 80);
+        bar.finger(None, 100);
+        assert_eq!(bar.session.row, 0, "not yet");
+        bar.finger(None, 300);
+        assert_eq!(bar.session.row, 1);
+        bar.session.show_row(Some("main")).unwrap();
+        bar.finger(Some(2), 80);
+        bar.finger(None, 100);
+        bar.finger(Some(2), 80);
+        bar.finger(None, 600);
+        assert_eq!(
+            (bar.session.row, bar.ran()),
+            (0, vec!["open-double".to_owned()])
+        );
+        // Another row meanwhile: it isn't taken away again.
+        bar.finger(Some(2), 80);
+        bar.finger(None, 100);
+        bar.session.show_row(Some("a")).unwrap();
+        bar.finger(None, 600);
+        assert_eq!(bar.session.row, 1);
     }
 
     #[test]

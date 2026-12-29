@@ -426,6 +426,16 @@ fn a_tap_on_a_locked_bars_prompt_hides_it() {
     assert!(bar.tap(PADLOCK).is_empty());
     assert!(bar.session.locked && bar.session.shaken_at.is_some());
 
+    // Without the prompt, the F-keys show while Fn is held, and only then.
+    bar.session.input.fn_taps.hold_stays = true;
+    bar.input(true, None);
+    assert_eq!(bar.session.input.layer(), Layer::Function);
+    bar.wait(2_000);
+    bar.input(false, None);
+    assert_eq!(bar.session.input.layer(), Layer::Locked);
+    bar.double_tap_fn();
+    assert_eq!(bar.session.input.layer(), Layer::Locked);
+
     // The screen went off: whoever wakes it sees the prompt.
     screen_power(&mut bar, DesktopCapabilities::DISPLAY_POWER, true);
     screen_power(&mut bar, DesktopCapabilities::DISPLAY_POWER, false);
@@ -447,6 +457,76 @@ fn a_tap_on_a_locked_bars_prompt_hides_it() {
     assert_eq!(asks(&mut bar), prompt);
     bar.input(false, Some(words));
     assert_eq!(bar.session.overlay_state, prompt);
+}
+
+/// The screen locks between a tap and its command, or under a finger that holds.
+#[test]
+fn a_tap_that_waits_and_a_hold_run_nothing_once_locked() {
+    let mut bar = Bar::new("presses");
+    let marker = bar.marker.display().to_string();
+    let press = |key: &str| format!("{key} = \"touch '{marker}'\"\n");
+    let (config, problems) = Config::parse(&format!(
+        "[[extras]]\nicon = \"mic\"\n{}{}{}",
+        press("command"),
+        press("hold_command"),
+        press("double_tap_command")
+    ));
+    assert!(problems.is_empty(), "{problems:?}");
+    let row = Extras::start("main", config.extras);
+    bar.session.set_rows(&[("main".to_owned(), row)], false);
+    for state in [LOCKED, SILENT] {
+        bar.screen(UNLOCKED);
+        bar.session.check_lock();
+        bar.session.show_row(Some("main")).unwrap();
+        // The padlock's opening begins, and ends.
+        bar.wait(2_000);
+        bar.wait(2_000);
+        bar.tap(BUTTON);
+        assert!(bar.session.presses.waiting.is_some());
+        bar.screen(state);
+        bar.wait(400);
+        assert!(bar.session.presses.waiting.is_none());
+        assert!(!bar.ran());
+
+        bar.screen(UNLOCKED);
+        bar.session.check_lock();
+        bar.session.show_row(Some("main")).unwrap();
+        // The padlock's opening begins, and ends.
+        bar.wait(2_000);
+        bar.wait(2_000);
+        bar.input(false, Some(BUTTON));
+        assert!(bar.session.presses.down.is_some());
+        bar.screen(state);
+        bar.wait(600);
+        bar.input(false, None);
+        assert!(!bar.ran());
+    }
+    // As a check of the test: unlocked, it does run.
+    bar.screen(UNLOCKED);
+    bar.session.check_lock();
+    bar.session.show_row(Some("main")).unwrap();
+    bar.wait(2_000);
+    bar.wait(2_000);
+    bar.input(false, Some(BUTTON));
+    bar.wait(600);
+    assert!(bar.ran());
+}
+
+#[test]
+fn a_locked_bar_shows_no_row_from_outside() {
+    let mut bar = Bar::new("row");
+    for state in [LOCKED, SILENT] {
+        bar.screen(state);
+        for name in [Some("main"), None] {
+            assert!(bar.session.show_row(name).is_err());
+        }
+        assert_eq!(bar.session.input.layer(), Layer::Locked);
+    }
+    bar.screen(UNLOCKED);
+    bar.session.check_lock();
+    assert_eq!(bar.session.input.fn_taps.row, None, "nor once unlocked");
+    assert_eq!(bar.session.show_row(Some("main")), Ok(()));
+    assert_eq!(bar.session.input.layer(), Layer::Extras);
 }
 
 /// The middle of the keyboard light's slider.
