@@ -38,9 +38,11 @@ Mint, but with a version from before these.
 ## 1. The bar locks with the screen
 
 **What you should see.** Lock the screen, and within about a second the bar shows a padlock, the time and the battery. Esc,
-brightness, the keyboard light and volume still work, and F1 to F12 with Fn held if there's no Touch ID prompt (on Omarchy there is one while the screen is on). Your buttons, rows, the media buttons and the About page
-don't: tapping where they were shakes the padlock. A Touch ID prompt takes the end by the sensor, where the volume is.
+brightness, the keyboard light and volume still work. Your buttons, rows, the media buttons and the About page
+don't: tapping where they were shakes the padlock. A Touch ID prompt takes the end by the sensor, where the volume is,
+and while it shows, Fn doesn't bring F1 to F12. On Omarchy there is one whenever the locked screen is on.
 A tap on the prompt hides it until the next lock, or until the screen has been off; your finger on the sensor still unlocks.
+Without a prompt, F1 to F12 show while Fn is held, and go when you let go.
 Unlock, and the padlock springs open and your row comes back.
 
 **How it knows.** It asks Hyprland, or if there's none, logind (its `LockedHint`). Many lock screens don't tell logind
@@ -140,7 +142,7 @@ Many desktops, GNOME among them, only turn the screen off and have no screensave
 
 ## 5. The F-keys stay after Fn by itself
 
-**What you should see.** Hold Fn for a second, let go, and Esc and F1 to F12 stay until you tap Fn. Hold Fn and press a key,
+**What you should see.** Hold Fn for a second, let go, and Esc and F1 to F12 stay until you tap Fn (not on a locked bar). Hold Fn and press a key,
 such as &darr; for Page Down, as long and as often as you like: let go, and you're back on the row you were on.
 
 **How it knows.** T1Bridge tells fnstrip about Fn and touches, not about the keyboard. So while Fn is down, and only then,

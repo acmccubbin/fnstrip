@@ -26,8 +26,8 @@ entries run with `sh -c` as you, so anyone who can edit your `~/.config/fnstrip/
 can run commands as you. Treat the file like a shell script, and read any config you didn't
 write before using it.
 
-**The lock screen:** while the computer is locked, the bar only takes Esc, F1 to F12, brightness, keyboard light and
-volume. Before it runs anything else, it asks again whether the screen is locked. It has to be able to tell: on
+**The lock screen:** while the computer is locked, the bar only takes Esc, brightness, keyboard light and
+volume, and F1 to F12 while Fn is held. While it shows a Touch ID prompt, it takes no F-keys and no volume. Before it runs anything else, it asks again whether the screen is locked. It has to be able to tell: on
 Hyprland it can; elsewhere only if your lock screen tells logind, or you set `locked_status` (lock the screen once, and look
 for the padlock). If nothing has ever answered, the bar stays usable; once something has, no answer counts as
 locked. Releases up to 0.6.0 don't lock the bar at all.

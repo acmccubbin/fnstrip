@@ -205,8 +205,9 @@ Bar needed. `fnstrip --check config.toml` lists its mistakes by line.
 
 Temperatures show in °C; `temperature_unit = "f"` shows °F.
 
-While the screen is locked, so is the bar: a padlock, the time and the battery, with only Esc, the sliders
-and (with Fn held, and no Touch ID prompt on the bar) F1 to F12 working. This needs no setting on Hyprland. Elsewhere, lock the screen once and look: if
+While the screen is locked, so is the bar: a padlock, the time and the battery, with only Esc and the sliders
+working. A Touch ID prompt, which Omarchy shows whenever the locked screen is on, takes the volume's place until you tap its ✕.
+Without a prompt, F1 to F12 show while Fn is held, but don't stay. This needs no setting on Hyprland. Elsewhere, lock the screen once and look: if
 there's no padlock, set `locked_status` to a command that exits 0 while it's locked, such as
 `"pidof -q swaylock"`. `locked_clock` sets the clock's format.
 

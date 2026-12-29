@@ -192,7 +192,7 @@
       <tr><td>The desktop's screensaver starts</td><td>Its own starts too, if it's on, and ends with it.</td><td>Hyprland, such as Omarchy. Elsewhere, <code>screensaver_status</code> can be a command that tells it.</td></tr>
       <tr><td>You touch the bar, or press <kbd>fn</kbd></td><td>It's back at once. That ends Omarchy's screensaver too.</td><td>Every desktop, for the bar's own.</td></tr>
       <tr><td>The screen turns off</td><td>It goes dark. A touch on it lights the screen again.</td><td>Going dark: should be every desktop. The touch: Hyprland, or a <code>touch_activity</code> command.</td></tr>
-      <tr><td>The screen locks</td><td>It shows a padlock, the time and the battery. Only Esc and the sliders work, and F1&ndash;F12 if there's no Touch ID prompt.</td><td>Hyprland, and desktops that tell logind. Elsewhere, a <code>locked_status</code> command.</td></tr>
+      <tr><td>The screen locks</td><td>It shows a padlock, the time and the battery. Only Esc and the sliders work. A Touch ID prompt takes the volume's place until you tap its &#10005;. F1&ndash;F12 show only without a prompt, and only while you hold <kbd>fn</kbd>.</td><td>Hyprland, and desktops that tell logind. Elsewhere, a <code>locked_status</code> command.</td></tr>
       <tr><td>You're using only the bar</td><td>That counts as using the computer, so the screen stays on.</td><td>Hyprland, or a <code>touch_activity</code> command.</td></tr>
     </table></div>
     <p class="muted">So far this has been tried on one Mac, with Omarchy. <a href="https://github.com/acmccubbin/fnstrip/blob/main/COMPATIBILITY.md">What to expect on your desktop</a> has the rest, what to set if yours is different, and how to tell us. <code>fnstrip --check</code> says what it found on yours.</p>
@@ -609,7 +609,8 @@ stale = "15m"</code></pre>
     <div class="callout" id="locked">
       <b>A locked computer has a locked bar</b> (since 0.7.0).
       <ul>
-        <li><b>Locked, it does the minimum.</b> A padlock, the time and the battery. Only Esc, brightness, keyboard light and volume work, and F1&ndash;F12 if there's no Touch ID prompt. Your buttons, rows, media keys and the About page don't.</li>
+        <li><b>Locked, it does the minimum.</b> A padlock, the time and the battery. Only Esc, brightness, keyboard light and volume work. Your buttons, rows, media keys and the About page don't.</li>
+        <li><b>With a Touch ID prompt, even less.</b> The prompt takes the volume's place, and <kbd>fn</kbd> doesn't bring F1&ndash;F12. Omarchy shows one whenever the locked screen is on. Tap its &#10005; to hide it: the volume is back, and F1&ndash;F12 show while you hold <kbd>fn</kbd>. They don't stay when you let go, as they can on an unlocked bar.</li>
         <li><b>It checks before it acts.</b> Before a tap runs anything else, fnstrip asks again whether the screen is locked. If it could tell before and then gets no answer, it counts as locked.</li>
         <li><b>Screen off, bar off.</b> It goes dark with the screen and shows nothing. A touch on it presses nothing.</li>
       </ul>
