@@ -13,7 +13,7 @@ fn display_off_blanks_the_frame_and_drops_contacts_until_power_returns() {
         muted: false,
         display_off: true,
     };
-    session.set_desktop_state(off).expect("apply display off");
+    session.set_desktop_state(off);
     assert!(session.display_off);
     assert!(session.dirty);
     session.render().expect("render dark frame");
@@ -35,7 +35,7 @@ fn display_off_blanks_the_frame_and_drops_contacts_until_power_returns() {
         ..off
     };
     session.dirty = false;
-    session.set_desktop_state(on).expect("apply display on");
+    session.set_desktop_state(on);
     assert!(!session.display_off);
     assert!(session.dirty);
     session.render().expect("render restored frame");
@@ -59,9 +59,7 @@ fn display_power_applies_under_an_active_touch_while_layout_waits() {
         muted: false,
         display_off: true,
     };
-    session
-        .set_desktop_state(state)
-        .expect("defer layout but not display power");
+    session.set_desktop_state(state);
     assert!(session.display_off);
     assert_eq!(session.desktop_state, DesktopState::default());
     assert_eq!(session.pending_desktop_state, Some(state));
@@ -83,7 +81,7 @@ fn blanking_cancels_held_escape_without_a_tap() {
     session
         .observe_input(input(1, false, vec![contact(1, 5, 10)]))
         .unwrap();
-    session.set_desktop_state(off_state()).unwrap();
+    session.set_desktop_state(off_state());
     for (timestamp, contacts) in [(2, vec![contact(1, 5, 10)]), (3, Vec::new())] {
         let outcome = session
             .observe_input(raw_input(timestamp, true, contacts))
@@ -100,14 +98,14 @@ fn blanking_cancels_held_escape_without_a_tap() {
 #[test]
 fn contacts_started_while_dark_wait_for_release_after_provider_failure() {
     let mut session = session();
-    session.set_desktop_state(off_state()).unwrap();
+    session.set_desktop_state(off_state());
     session.set_overlay(Some(OverlayState::Authenticate), None);
     let held = vec![contact(1, 24, 10), contact(2, 60, 10)];
     session
         .observe_input(raw_input(1, true, held.clone()))
         .unwrap();
     assert!(session.input.fn_pressed());
-    session.set_desktop_state(DesktopState::default()).unwrap();
+    session.set_desktop_state(DesktopState::default());
     for (timestamp, contacts) in [(2, held), (3, vec![contact(2, 60, 10)]), (4, Vec::new())] {
         let outcome = session
             .observe_input(raw_input(timestamp, true, contacts))
@@ -116,7 +114,7 @@ fn contacts_started_while_dark_wait_for_release_after_provider_failure() {
         assert!(!outcome.cancel_touch_id);
         assert_eq!(session.input.pressed(), None);
     }
-    session.apply_pending_desktop_state().unwrap();
+    session.apply_pending_desktop_state();
     let outcome = session
         .observe_input(raw_input(5, true, vec![contact(3, 60, 10)]))
         .unwrap();

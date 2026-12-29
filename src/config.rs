@@ -19,8 +19,30 @@ use std::fs;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
-use crate::stock_slice::{ExtraIcon, MAX_EXTRAS};
+use crate::stock_slice::{ExtraIcon, LevelButtons, MAX_EXTRAS};
 use crate::theme::Theme;
+
+/// Every setting of `config.toml` that isn't a button's, in the order `config/default.toml`
+/// explains them, each at its default.
+pub(crate) const SETTINGS: [(&str, &str); 17] = [
+    ("default_row", "\"controls\""),
+    ("display_brightness", "\"slider\""),
+    ("keyboard_brightness", "\"slider\""),
+    ("volume", "\"slider\""),
+    ("double_tap", "\"main\""),
+    ("fn_hold", "\"stay\""),
+    ("startup_animation", "\"on\""),
+    ("temperature_unit", "\"c\""),
+    ("locked_status", "\"auto\""),
+    ("locked_clock", "\"%H:%M\""),
+    ("screensaver", "\"off\""),
+    ("screensaver_colors", "\"auto\""),
+    ("screensaver_effects", "\"auto\""),
+    ("screensaver_status", "\"auto\""),
+    ("dark_with_screen", "\"on\""),
+    ("touch_activity", "\"auto\""),
+    ("theme", "\"default\""),
+];
 
 /// The built-in default config, as text (`fnstrip --print-default-config`).
 pub const DEFAULT_CONFIG: &str = include_str!("../config/default.toml");
@@ -30,6 +52,9 @@ pub const DEFAULT_CONFIG: &str = include_str!("../config/default.toml");
 pub struct Config {
     /// Esc + F1–F12 show with Fn up, instead of the controls (`default_row = "function"`).
     pub function_row_first: bool,
+    /// The controls row's sliders that are buttons instead (`display_brightness`,
+    /// `keyboard_brightness` and `volume`).
+    pub level_buttons: LevelButtons,
     /// Fn held by itself and let go keeps the row it shows, until a tap (not with `fn_hold = "back"`).
     pub fn_hold_stays: bool,
     /// The row that a double-tap of Fn shows, by name (`double_tap`).
@@ -493,6 +518,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             function_row_first: false,
+            level_buttons: LevelButtons::default(),
             fn_hold_stays: true,
             double_tap: MAIN_ROW.to_owned(),
             startup_animation: true,
@@ -912,6 +938,9 @@ impl Config {
                     _ => return Err("default_row must be \"controls\" or \"function\"".into()),
                 };
             }
+            "display_brightness" => self.level_buttons.brightness = value.buttons(key)?,
+            "keyboard_brightness" => self.level_buttons.keyboard = value.buttons(key)?,
+            "volume" => self.level_buttons.volume = value.buttons(key)?,
             "double_tap" => self.double_tap = value.text(key)?,
             "fn_hold" => self.fn_hold_stays = value.stays(key)?,
             "startup_animation" => self.startup_animation = value.on_off(key)?,
@@ -1254,6 +1283,15 @@ impl Value {
         }
     }
 
+    /// A level on the controls row: "slider", or "buttons".
+    fn buttons(self, key: &str) -> Result<bool, String> {
+        match self {
+            Self::Text(text) if matches!(text.as_str(), "buttons" | "button") => Ok(true),
+            Self::Text(text) if matches!(text.as_str(), "slider" | "sliders") => Ok(false),
+            _ => Err(format!("{key} must be \"slider\" or \"buttons\"")),
+        }
+    }
+
     /// How fnstrip finds something out, or does it: on is "auto".
     fn how(self, key: &str) -> Result<How, String> {
         let error = || format!("{key} must be \"auto\", \"off\" or a command");
@@ -1333,23 +1371,9 @@ impl PartialExtra {
                 self.custom.push((key.to_owned(), text));
                 return Ok(());
             }
-            "default_row"
-            | "double_tap"
-            | "fn_hold"
-            | "startup_animation"
-            | "debug_gestures"
-            | "temperature_unit"
-            | "title"
-            | "menu"
-            | "theme"
-            | "locked_status"
-            | "locked_clock"
-            | "touch_activity"
-            | "dark_with_screen"
-            | "screensaver"
-            | "screensaver_effects"
-            | "screensaver_colors"
-            | "screensaver_status" => {
+            key if SETTINGS.iter().any(|(name, _)| *name == key)
+                || matches!(key, "debug_gestures" | "title" | "menu") =>
+            {
                 return Err(format!(
                     "`{key}` belongs above the first [[extras]], not inside one"
                 ));
@@ -1859,7 +1883,7 @@ mod tests {
                 assert_eq!(extra.interface, interface);
             }
         }
-        assert_eq!(seen, 7);
+        assert_eq!(seen, 8);
     }
 
     /// The same promise, for what 0.7.0 added.
@@ -1903,6 +1927,40 @@ mod tests {
         assert_eq!(menu[0].opens.as_deref(), Some(MAIN_ROW));
     }
 
+    #[test]
+    fn each_slider_can_be_buttons() {
+        let buttons = |text: &str| {
+            let (config, problems) = Config::parse(text);
+            assert!(problems.is_empty(), "{text}: {problems:?}");
+            let LevelButtons {
+                brightness,
+                keyboard,
+                volume,
+            } = config.level_buttons;
+            (brightness, keyboard, volume)
+        };
+        assert_eq!(buttons(""), (false, false, false));
+        assert_eq!(buttons(DEFAULT_CONFIG), (false, false, false));
+        assert_eq!(
+            buttons("display_brightness = \"buttons\""),
+            (true, false, false)
+        );
+        assert_eq!(
+            buttons("keyboard_brightness = 'buttons'"),
+            (false, true, false)
+        );
+        assert_eq!(
+            buttons("volume = \"buttons\"\ndisplay_brightness = \"slider\""),
+            (false, false, true)
+        );
+        let (config, problems) = Config::parse("volume = \"on\"\n[[extras]]\nvolume = \"slider\"");
+        assert!(!config.level_buttons.volume);
+        let told: Vec<String> = problems.iter().map(ToString::to_string).collect();
+        let told = told.join("\n");
+        assert!(told.contains("\"slider\" or \"buttons\""), "{told}");
+        assert!(told.contains("above the first [[extras]]"), "{told}");
+    }
+
     /// The same promise, for what 0.8.1 added.
     #[test]
     fn settings_of_0_8_1_still_work() {
@@ -1915,6 +1973,17 @@ mod tests {
         assert_eq!(config.locked_status, LockedStatus::Auto);
         assert_eq!(config.touch_activity, TouchActivity::Off);
         assert_eq!(config.locked_clock, "%H:%M");
+    }
+
+    /// The same promise, for what 0.8.2 added.
+    #[test]
+    fn settings_of_0_8_2_still_work() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/configs/v0.8.2/config.toml");
+        let (config, problems) = Config::read_from(&file);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(config.level_buttons.brightness);
+        assert!(!config.level_buttons.keyboard);
+        assert!(config.level_buttons.volume);
     }
 
     /// The same promise, for what 0.6.0 added: custom buttons, rows, subrows and the menu.

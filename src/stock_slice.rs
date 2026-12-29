@@ -234,6 +234,15 @@ pub enum SliderKind {
     Volume,
 }
 
+/// Which levels have `T1Bridge`'s own buttons on the controls row instead of a slider: − and +, and
+/// for the volume, mute too. They take the slider's place, so nothing else moves.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct LevelButtons {
+    pub brightness: bool,
+    pub keyboard: bool,
+    pub volume: bool,
+}
+
 /// What a touch on a slider hit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SliderSpot {
@@ -284,6 +293,22 @@ enum Control {
     MediaPlayPause,
     MediaNext,
     Volume,
+    DisplayDown,
+    DisplayUp,
+    KeyboardDown,
+    KeyboardUp,
+    Mute,
+    VolumeDown,
+    VolumeUp,
+}
+
+impl Control {
+    const fn is_media(self) -> bool {
+        matches!(
+            self,
+            Self::MediaPrevious | Self::MediaPlayPause | Self::MediaNext
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -393,6 +418,7 @@ pub struct StockBar {
     menu: Menu,
     function_row_first: bool,
     theme: Theme,
+    buttons: LevelButtons,
 }
 
 impl StockBar {
@@ -417,6 +443,11 @@ impl StockBar {
                 menu: Menu::No,
                 function_row_first: false,
                 theme: Theme::DEFAULT,
+                buttons: LevelButtons {
+                    brightness: false,
+                    keyboard: false,
+                    volume: false,
+                },
             })
         }
     }
@@ -432,6 +463,20 @@ impl StockBar {
     #[must_use]
     pub const fn function_row_first(self) -> bool {
         self.function_row_first
+    }
+
+    /// The same bar with these controls.
+    #[must_use]
+    pub const fn with_capabilities(mut self, capabilities: StockCapabilities) -> Self {
+        self.capabilities = capabilities;
+        self
+    }
+
+    /// The same bar with buttons in place of these sliders.
+    #[must_use]
+    pub const fn with_level_buttons(mut self, buttons: LevelButtons) -> Self {
+        self.buttons = buttons;
+        self
     }
 
     /// The same bar in these colours.
@@ -652,11 +697,9 @@ impl StockBar {
         let x = display_coordinate(contact.x());
         let y = display_coordinate(contact.y());
         match layer {
-            Layer::Controls => {}
-            // Its sliders are the controls row's (see `slider_at`); nothing else is a button.
-            Layer::Locked => {
-                return contains(self.escape_bounds(), x, y).then_some(StockAction::Escape);
-            }
+            // Locked, it has the controls row's levels, and no media buttons. Its sliders aren't
+            // buttons (see `slider_at`).
+            Layer::Controls | Layer::Locked => {}
             Layer::Function => return self.function_hit_test(x, y),
             Layer::Extras => {
                 if contains(self.escape_bounds(), x, y) {
@@ -686,6 +729,7 @@ impl StockBar {
         }
         self.normal_controls()
             .into_iter()
+            .filter(|item| layer != Layer::Locked || !item.control.is_media())
             .find(|item| self.control_available(item.control) && contains(item.bounds, x, y))
             .and_then(|item| control_action(item.control))
     }
@@ -705,9 +749,7 @@ impl StockBar {
             self.theme.label,
         )?;
         for item in self.normal_controls() {
-            if !self.control_visible(item.control)
-                || (locked && control_slider(item.control).is_none())
-            {
+            if !self.control_visible(item.control) || (locked && item.control.is_media()) {
                 continue;
             }
             if let Some(kind) = control_slider(item.control) {
@@ -732,7 +774,15 @@ impl StockBar {
                 }
                 continue;
             }
-            if let Some(action) = control_action(item.control) {
+            if item.control == Control::Mute && levels.muted {
+                // A slider shows it; without one, the button has to.
+                let lit = if pressed == Some(StockAction::ToggleMute) {
+                    self.theme.lit_pressed
+                } else {
+                    self.theme.lit
+                };
+                self.lit_plate(frame, item.bounds, lit)?;
+            } else if let Some(action) = control_action(item.control) {
                 self.draw_plate(frame, item.bounds, action, pressed)?;
             }
             let symbol = control_symbol(item.control);
@@ -1174,40 +1224,70 @@ impl StockBar {
     }
 
     fn normal_controls(self) -> Vec<LaidOutControl> {
-        NORMAL_CONTROLS
-            .into_iter()
-            .map(|item| LaidOutControl {
-                control: item.control,
-                bounds: Rectangle {
-                    x: self.scaled_x(item.x),
-                    y: self.scaled_y(PLATE_Y),
-                    width: self.scaled_x(item.width).max(1),
-                    height: self.scaled_y(PLATE_HEIGHT).max(1),
-                },
-            })
-            .collect()
+        let mut controls = Vec::new();
+        for item in NORMAL_CONTROLS {
+            let buttons = self.buttons_for(item.control);
+            if buttons.is_empty() {
+                controls.push(self.laid_out(item));
+            }
+            for (index, control) in (0..).zip(buttons) {
+                controls.push(self.laid_out(NativeControl {
+                    control: *control,
+                    x: item.x + index * EXTRA_PITCH,
+                    width: EXTRA_WIDTH,
+                }));
+            }
+        }
+        controls
+    }
+
+    fn laid_out(self, item: NativeControl) -> LaidOutControl {
+        LaidOutControl {
+            control: item.control,
+            bounds: Rectangle {
+                x: self.scaled_x(item.x),
+                y: self.scaled_y(PLATE_Y),
+                width: self.scaled_x(item.width).max(1),
+                height: self.scaled_y(PLATE_HEIGHT).max(1),
+            },
+        }
+    }
+
+    /// The buttons in place of slider `control`; none if it's still a slider, or never was.
+    const fn buttons_for(self, control: Control) -> &'static [Control] {
+        match control {
+            Control::DisplayBrightness if self.buttons.brightness => {
+                &[Control::DisplayDown, Control::DisplayUp]
+            }
+            Control::KeyboardBacklight if self.buttons.keyboard => {
+                &[Control::KeyboardDown, Control::KeyboardUp]
+            }
+            Control::Volume if self.buttons.volume => {
+                &[Control::Mute, Control::VolumeDown, Control::VolumeUp]
+            }
+            _ => &[],
+        }
     }
 
     const fn control_available(self, control: Control) -> bool {
         match control {
-            Control::DisplayBrightness => self
+            Control::DisplayBrightness | Control::DisplayDown | Control::DisplayUp => self
                 .capabilities
                 .contains(StockCapabilities::DISPLAY_BRIGHTNESS),
-            Control::KeyboardBacklight => self
+            Control::KeyboardBacklight | Control::KeyboardDown | Control::KeyboardUp => self
                 .capabilities
                 .contains(StockCapabilities::KEYBOARD_BACKLIGHT),
             Control::MediaPrevious | Control::MediaPlayPause | Control::MediaNext => {
                 self.capabilities.contains(StockCapabilities::MEDIA)
             }
-            Control::Volume => self.capabilities.contains(StockCapabilities::AUDIO),
+            Control::Volume | Control::Mute | Control::VolumeDown | Control::VolumeUp => {
+                self.capabilities.contains(StockCapabilities::AUDIO)
+            }
         }
     }
 
     const fn control_visible(self, control: Control) -> bool {
-        matches!(
-            control,
-            Control::MediaPrevious | Control::MediaPlayPause | Control::MediaNext
-        ) || self.control_available(control)
+        control.is_media() || self.control_available(control)
     }
 
     fn active_right(self) -> u32 {
@@ -1254,6 +1334,13 @@ const fn control_action(control: Control) -> Option<StockAction> {
         Control::MediaPrevious => StockAction::MediaPrevious,
         Control::MediaPlayPause => StockAction::MediaPlayPause,
         Control::MediaNext => StockAction::MediaNext,
+        Control::DisplayDown => StockAction::StepDisplayBrightness(StepDirection::Down),
+        Control::DisplayUp => StockAction::StepDisplayBrightness(StepDirection::Up),
+        Control::KeyboardDown => StockAction::StepKeyboardBacklight(StepDirection::Down),
+        Control::KeyboardUp => StockAction::StepKeyboardBacklight(StepDirection::Up),
+        Control::Mute => StockAction::ToggleMute,
+        Control::VolumeDown => StockAction::StepVolume(StepDirection::Down),
+        Control::VolumeUp => StockAction::StepVolume(StepDirection::Up),
         Control::DisplayBrightness | Control::KeyboardBacklight | Control::Volume => return None,
     })
 }
@@ -1263,18 +1350,22 @@ const fn control_slider(control: Control) -> Option<SliderKind> {
         Control::DisplayBrightness => SliderKind::Brightness,
         Control::KeyboardBacklight => SliderKind::Keyboard,
         Control::Volume => SliderKind::Volume,
-        Control::MediaPrevious | Control::MediaPlayPause | Control::MediaNext => return None,
+        _ => return None,
     })
 }
 
 const fn control_symbol(control: Control) -> Symbol {
     match control {
-        Control::DisplayBrightness => Symbol::DisplayUp,
-        Control::KeyboardBacklight => Symbol::KeyboardUp,
+        Control::DisplayDown => Symbol::DisplayDown,
+        Control::DisplayBrightness | Control::DisplayUp => Symbol::DisplayUp,
+        Control::KeyboardDown => Symbol::KeyboardDown,
+        Control::KeyboardBacklight | Control::KeyboardUp => Symbol::KeyboardUp,
         Control::MediaPrevious => Symbol::Previous,
         Control::MediaPlayPause => Symbol::PlayPause,
         Control::MediaNext => Symbol::Next,
-        Control::Volume => Symbol::VolumeUp,
+        Control::Mute => Symbol::Mute,
+        Control::VolumeDown => Symbol::VolumeDown,
+        Control::Volume | Control::VolumeUp => Symbol::VolumeUp,
     }
 }
 
@@ -1381,6 +1472,117 @@ mod tests {
             );
             assert_eq!(action, control_action(item.control));
         }
+    }
+
+    /// Each slider can be `T1Bridge`'s buttons instead, at the places its own bar has them, and
+    /// nothing else moves. Locked, they work as the sliders do, and the media buttons don't.
+    #[test]
+    fn buttons_take_a_sliders_place() {
+        use StepDirection::{Down, Up};
+        let bar = StockBar::new(NATIVE_WIDTH, NATIVE_HEIGHT, all()).unwrap();
+        let at = |bar: StockBar, x: u32, layer| {
+            bar.action_at(DisplayContact::new(1, f64::from(x), 30.0).unwrap(), layer)
+        };
+        let places = |bar: StockBar| -> Vec<(u32, u32)> {
+            let controls = bar.normal_controls().into_iter();
+            controls
+                .map(|item| (item.bounds.x, item.bounds.width))
+                .collect()
+        };
+        let every = bar.with_level_buttons(LevelButtons {
+            brightness: true,
+            keyboard: true,
+            volume: true,
+        });
+        // As in T1Bridge's NORMAL_CONTROLS.
+        let stock = [194, 384, 602, 792, 1_010, 1_200, 1_390, 1_608, 1_798, 1_988];
+        assert_eq!(places(every), stock.map(|x| (x, 182)));
+        let actions = [
+            StockAction::StepDisplayBrightness(Down),
+            StockAction::StepDisplayBrightness(Up),
+            StockAction::StepKeyboardBacklight(Down),
+            StockAction::StepKeyboardBacklight(Up),
+            StockAction::MediaPrevious,
+            StockAction::MediaPlayPause,
+            StockAction::MediaNext,
+            StockAction::ToggleMute,
+            StockAction::StepVolume(Down),
+            StockAction::StepVolume(Up),
+        ];
+        for (index, (x, action)) in stock.into_iter().zip(actions).enumerate() {
+            for x in [x, x + 181] {
+                assert_eq!(at(every, x, Layer::Controls), Some(action));
+                let locked = (!(4..7).contains(&index)).then_some(action);
+                assert_eq!(at(every, x, Layer::Locked), locked);
+                assert_eq!(
+                    every.slider_at(DisplayContact::new(1, f64::from(x), 30.0).unwrap()),
+                    None
+                );
+            }
+            // The gap after it is nothing.
+            assert_eq!(at(every, x + 182, Layer::Controls), None);
+        }
+        // One at a time: the others stay sliders.
+        let keyboard = bar.with_level_buttons(LevelButtons {
+            keyboard: true,
+            ..LevelButtons::default()
+        });
+        assert_eq!(
+            places(keyboard),
+            [
+                (194, 372),
+                (602, 182),
+                (792, 182),
+                (1_010, 182),
+                (1_200, 182),
+                (1_390, 182),
+                (1_608, 562)
+            ]
+        );
+        assert_eq!(keyboard.slider_level_at(SliderKind::Brightness, 380.0), 50);
+        assert_eq!(keyboard.slider_level_at(SliderKind::Volume, 1_889.0), 50);
+        assert_eq!(
+            keyboard.lock_bounds(),
+            bar.lock_bounds(),
+            "the padlock's place"
+        );
+        // Without a desktop provider, no volume buttons.
+        let hardware =
+            StockCapabilities::DISPLAY_BRIGHTNESS | StockCapabilities::KEYBOARD_BACKLIGHT;
+        assert_eq!(
+            at(every.with_capabilities(hardware), 1_650, Layer::Controls),
+            None
+        );
+    }
+
+    #[test]
+    fn a_mute_button_shows_whether_its_muted() {
+        let bar = StockBar::new(NATIVE_WIDTH, NATIVE_HEIGHT, all())
+            .unwrap()
+            .with_level_buttons(LevelButtons {
+                volume: true,
+                ..LevelButtons::default()
+            });
+        let drawn = |muted| {
+            let mut pixels = vec![0_u8; (NATIVE_WIDTH * NATIVE_HEIGHT * 4) as usize];
+            let mut frame =
+                Xrgb8888Frame::new(NATIVE_WIDTH, NATIVE_HEIGHT, NATIVE_WIDTH * 4, &mut pixels)
+                    .unwrap();
+            let levels = StockLevels {
+                muted,
+                ..StockLevels::default()
+            };
+            bar.render_pressed(&mut frame, Layer::Locked, levels, None)
+                .unwrap();
+            pixels
+        };
+        let (sound, muted) = (drawn(false), drawn(true));
+        let changed: Vec<usize> = (0..sound.len() / 4)
+            .filter(|at| sound[at * 4..at * 4 + 4] != muted[at * 4..at * 4 + 4])
+            .map(|at| at % NATIVE_WIDTH as usize)
+            .collect();
+        assert_eq!(changed.iter().min(), Some(&1_608));
+        assert_eq!(changed.iter().max(), Some(&1_789));
     }
 
     #[test]

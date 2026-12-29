@@ -16,6 +16,16 @@
 #               "function" (Esc + F1-F12; the controls while Fn is held). Goes above the
 #               first [[extras]].
 #
+# display_brightness = "slider" (default) or "buttons": the screen's brightness on the controls row, as a slider,
+#               or as the - and + buttons of T1Bridge's own bar, in the same place. Hold one to repeat.
+#               Goes above the first [[extras]].
+#
+# keyboard_brightness = "slider" (default) or "buttons": the same for the keyboard's light. Also above
+#               the first [[extras]].
+#
+# volume = "slider" (default) or "buttons": the same for the volume, and its buttons are mute (green while
+#               it's muted), - and +. Also above the first [[extras]].
+#
 # double_tap = "main" (default: this file's buttons) or the name of a row of yours, such as "music":
 #               what a quick double-tap of Fn shows (see "More rows" below). The menu, which a
 #               held double-tap shows, has all the others. Also above the first [[extras]].

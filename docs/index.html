@@ -119,6 +119,19 @@
     <p class="intro-text">Your config keeps working as it is, from version to version.</p>
     <p class="new-links"><a class="chip primary" href="https://github.com/acmccubbin/fnstrip/blob/main/CHANGELOG.md">Full changelog on GitHub</a> <a class="chip" href="https://github.com/acmccubbin/fnstrip/releases">All releases</a></p>
 
+    <h3 id="new-0.8.2">0.8.2: buttons, if you prefer them</h3>
+    <div class="cards">
+      <article><h3>Buttons instead of sliders</h3><p>Brightness, keyboard light and volume can each be &minus; and + buttons, as on T1Bridge's own bar: <code>volume = "buttons"</code>. Hold one to repeat. Sliders stay the default.</p></article>
+      <article><h3>See what's new for your config</h3><p><code>fnstrip --new-config</code> makes a copy of your config with the settings it doesn't have yet, explained and commented out. Yours isn't changed.</p></article>
+      <article><h3>T1Bridge's own bar, and back</h3><p><code>fnstrip --stop</code> shows it, to compare or to find a problem. <code>fnstrip --start</code> brings fnstrip back.</p></article>
+      <article><h3>Fixed: the &#10005; on a locked bar</h3><p>It hides the Touch ID prompt, so you can reach the volume under it. Your finger still unlocks.</p></article>
+    </div>
+    <div class="faq changes">
+      <!-- changes 0.8.2 -->
+      <details><summary>Everything in 0.8.2 <span class="muted">2026-12-28</span></summary><div><p>Buttons instead of sliders if you prefer them, and an easy way to see T1Bridge's own bar. Without the new settings, the bar looks and works as it did.</p><h4>Added</h4><ul><li><b>Buttons instead of sliders:</b> <code>display_brightness</code>, <code>keyboard_brightness</code> and <code>volume</code> can each be <code>&quot;buttons&quot;</code>: the − and + of T1Bridge's own bar, in the slider's place. Hold one to repeat. The volume also gets a mute button, green while it's muted.</li><li><b><code>fnstrip --new-config</code></b> shows you the settings that came after you made your config. It copies your config folder to <code>~/.config/fnstrip-new</code>, and adds those that yours doesn't have, explained and commented out. Your own folder isn't changed, and it says how to change over. <code>fnstrip --check</code> names them too.</li><li><b><code>fnstrip --stop</code></b> shows T1Bridge's own bar, to compare or to find out where a problem comes from, and <b><code>fnstrip --start</code></b> brings fnstrip back.</li></ul><h4>Fixed</h4><ul><li><b>The ✕ of the Touch ID prompt works on a locked bar.</b> It cancelled the prompt, but a lock screen such as Omarchy's asks again at once, so it seemed to do nothing. Now it hides the prompt until the next lock, or until the screen has been off, and the volume and (with Fn held) F1 to F12 are there again. Your finger on the sensor still unlocks. On a bar that isn't locked, it cancels, as before.</li></ul></div></details>
+      <!-- /changes -->
+    </div>
+
     <h3 id="new-0.8.1">0.8.1: fn remembers where you were</h3>
     <div class="cards">
       <article><h3>Back to your row</h3><p>Hold <kbd>fn</kbd> for an F-key, or for Page Down, on any row. Let go, and you're back on that row, not on the controls.</p></article>
@@ -414,9 +427,9 @@ opens = "screensaver"</code></pre>
         <h3>Download fnstrip and run it</h3>
         <p>One file, for any x86_64 Linux, from the <a class="release-page" href="https://github.com/acmccubbin/fnstrip/releases/latest">latest release</a>. Download it, check it, and run it in a terminal:</p>
         <div class="code-head"><span>terminal</span><span class="actions"><button class="chip copy-code" type="button">Copy</button></span></div>
-        <pre class="code"><code>f=fnstrip-<span class="release-version">0.8.1</span>-x86_64-linux
-curl -LO https://github.com/acmccubbin/fnstrip/releases/download/v<span class="release-version">0.8.1</span>/$f
-curl -LO https://github.com/acmccubbin/fnstrip/releases/download/v<span class="release-version">0.8.1</span>/$f.sha256
+        <pre class="code"><code>f=fnstrip-<span class="release-version">0.8.2</span>-x86_64-linux
+curl -LO https://github.com/acmccubbin/fnstrip/releases/download/v<span class="release-version">0.8.2</span>/$f
+curl -LO https://github.com/acmccubbin/fnstrip/releases/download/v<span class="release-version">0.8.2</span>/$f.sha256
 sha256sum -c $f.sha256 &amp;&amp; chmod +x $f &amp;&amp; ./$f</code></pre>
         <p>The first time you run it by hand, fnstrip doesn't draw anything. It checks your setup and lists what works and what's missing, with full paths. Then it asks, one thing at a time, whether to:</p>
         <ul class="ticks">
@@ -510,6 +523,7 @@ systemctl --user restart t1-touchbar.service</code></pre>
     <div class="table-wrap"><table>
       <tr><th>Setting</th><th>Values</th><th>What it does</th></tr>
       <tr><td><code>default_row</code></td><td><code>"controls"</code>, <code>"function"</code></td><td>The row shown with fn up; the other one shows while fn is held.</td></tr>
+      <tr><td><code>display_brightness</code><br><code>keyboard_brightness</code><br><code>volume</code></td><td><code>"slider"</code>, <code>"buttons"</code></td><td>Each level on the controls row: a slider, or &minus; and + buttons in its place (and mute, for the volume).</td></tr>
       <tr><td><code>startup_animation</code></td><td><code>"on"</code>, <code>"off"</code></td><td>The light show when the renderer starts.</td></tr>
       <tr><td><code>debug_gestures</code></td><td><code>"off"</code>, <code>"on"</code></td><td>Retired in 0.4.0. Still accepted, and does nothing.</td></tr>
       <tr><td><code>locked_status</code></td><td><code>"auto"</code>, <code>"off"</code>, or a command</td><td>How fnstrip knows the screen is locked, which locks the bar too. By itself it asks Hyprland, or else logind; a command says so by exiting 0.</td></tr>

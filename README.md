@@ -31,7 +31,8 @@ see [tiny-dfr](https://github.com/AsahiLinux/tiny-dfr) from the Asahi Linux proj
 - **Controls row:** Esc, sliders for display brightness, keyboard backlight and volume that
   show the current level and follow your finger, and media buttons. Tap the speaker icon to
   mute, or the keyboard icon to turn the backlight off (and back on to its level). Volume and
-  media need a desktop provider (below).
+  media need a desktop provider (below). Prefer − and + buttons? Each slider can be those instead, with
+  `display_brightness`, `keyboard_brightness` or `volume = "buttons"`.
 - **F-keys:** Esc and F1-F12 while Fn is held (or swap the rows with `default_row`). Hold it by itself for a
   second, and they stay until you tap Fn.
 - **Extras row:** double-tap Fn; it stays until you tap Fn. Esc, your own toggle
@@ -249,10 +250,30 @@ edit it can run commands as you. (`--check` and `--preview` don't run the `sourc
 config file you name, only of your own.) Read any config you didn't write (the
 example rows included) before you use it.
 
+**New settings since you made your config?** A setting you don't have is at its default, so nothing breaks, but you may
+not know it's there. This copies your config folder to `~/.config/fnstrip-new`, and adds the settings yours doesn't have,
+explained and commented out:
+
+```sh
+fnstrip --new-config
+```
+
+It never changes your own folder. It says how to compare the two and how to change over, and lists the example rows you don't have.
+
 ## If something's off
 
 Run `fnstrip --check`, then see [TROUBLESHOOTING.md](TROUBLESHOOTING.md): a dark or frozen bar, Fn or a
 button that does nothing, and what's T1Bridge's rather than fnstrip's.
+
+## T1Bridge's own bar, for a while
+
+```sh
+fnstrip --stop
+fnstrip --start
+```
+
+`--stop` shows T1Bridge's own bar until `--start`, after a reboot too. It only puts the link aside, as
+`~/.config/t1bridge/renderer.off`; your config and rows stay as they are. T1Bridge's bar doesn't lock with your screen.
 
 ## If fnstrip stops
 

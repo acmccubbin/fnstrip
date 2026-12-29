@@ -41,8 +41,8 @@ use crate::overlay_state::{OverlayState, OverlayWatcher};
 use crate::saver_choice::{self, Choice};
 use crate::saver_page::{SaverButton, SaverPage};
 use crate::stock_slice::{
-    FunctionKey, Layer, Menu, SliderKind, SliderSpot, StepDirection, StockAction, StockBar,
-    StockCapabilities, StockLevels,
+    FunctionKey, Layer, LevelButtons, Menu, SliderKind, SliderSpot, StepDirection, StockAction,
+    StockBar, StockCapabilities, StockLevels,
 };
 use crate::theme::Theme;
 use crate::touch_id_overlay::TouchIdOverlay;
@@ -165,6 +165,7 @@ impl std::error::Error for BuiltinRendererError {}
 #[allow(clippy::struct_excessive_bools, reason = "independent on/off settings")]
 struct Settings {
     function_row_first: bool,
+    level_buttons: LevelButtons,
     theme: Theme,
     fahrenheit: bool,
 }
@@ -205,6 +206,7 @@ pub fn run_forever(provider_path: Option<&Path>) -> ! {
     crate::config_watch::start();
     let settings = Settings {
         function_row_first: config.function_row_first,
+        level_buttons: config.level_buttons,
         theme: config.theme,
         fahrenheit: config.fahrenheit,
     };
@@ -483,6 +485,7 @@ fn run_once(
         stock_capabilities(features, ack.minor),
     )?;
     session.set_function_row_first(settings.function_row_first);
+    session.set_level_buttons(settings.level_buttons);
     session.set_theme(settings.theme);
     session.running_config = Some(config.clone());
     session.set_rows(rows, settings.fahrenheit);
@@ -526,7 +529,7 @@ fn run_once(
             return Ok(SessionEnd::Restart);
         }
         if let Some(state) = provider.and_then(DesktopProvider::take_latest) {
-            session.set_desktop_state(state)?;
+            session.set_desktop_state(state);
             session.submit_if_ready(&connection)?;
         }
         if let Some(observation) = overlay_watcher.take_latest() {
@@ -857,6 +860,9 @@ struct RendererSession {
     levels: StockLevels,
     touch_id: TouchIdOverlay,
     overlay_state: Option<OverlayState>,
+    /// Its ✕ was tapped on a locked bar: no prompt shows until the next lock, or until the
+    /// screen has been off.
+    prompt_hidden: bool,
     overlay_visual_state: Option<OverlayState>,
     overlay_opacity: u8,
     overlay_start_opacity: u8,
@@ -1019,6 +1025,7 @@ impl RendererSession {
             levels: StockLevels::default(),
             touch_id,
             overlay_state: None,
+            prompt_hidden: false,
             overlay_visual_state: None,
             overlay_opacity: 0,
             overlay_start_opacity: 0,
@@ -1189,7 +1196,7 @@ impl RendererSession {
                 if outcome.cancel_touch_id {
                     self.send_cancel_touch_id(connection)?;
                 }
-                self.apply_pending_desktop_state()?;
+                self.apply_pending_desktop_state();
                 self.submit_if_ready(connection)
             }
             ServiceMessage::HelloAck(_) => Err(BuiltinRendererError::Protocol),
@@ -1386,7 +1393,11 @@ impl RendererSession {
         if was_pressed && !frame.fn_pressed {
             self.note_other_input(Duration::from_nanos(frame.monotonic_ns));
         }
-        let outcome = self.input.ingest_at(&frame, self.overlay_state, self.now)?;
+        let mut outcome = self.input.ingest_at(&frame, self.overlay_state, self.now)?;
+        if outcome.cancel_touch_id && self.locked {
+            outcome.cancel_touch_id = false;
+            self.hide_prompt();
+        }
         self.input.fn_taps.used |= fn_used;
         if frame.fn_pressed && !was_pressed && !self.locked {
             self.fn_watch = InputWatch::start();
@@ -1751,6 +1762,7 @@ impl RendererSession {
         self.locked = locked;
         self.shaken_at = None;
         self.opening = None;
+        self.prompt_hidden = false;
         if locked {
             self.saver_played = false;
             self.close_about();
@@ -1964,14 +1976,7 @@ impl RendererSession {
                 Ok(())
             }
             StockAction::StepVolume(direction) => {
-                let current = self.levels.volume.unwrap_or(0);
-                let value = match direction {
-                    StepDirection::Down => current.saturating_sub(VOLUME_STEP_PERCENT),
-                    StepDirection::Up => current.saturating_add(VOLUME_STEP_PERCENT).min(100),
-                };
-                self.levels.volume = Some(value);
-                self.dirty = true;
-                dispatch_desktop(provider, DesktopAction::SetVolume(value));
+                self.step_volume(direction, provider);
                 Ok(())
             }
             StockAction::MediaPrevious => {
@@ -2018,6 +2023,21 @@ impl RendererSession {
             }
             StockAction::Escape | StockAction::Function(_) => unreachable!(),
         }
+    }
+
+    /// A tap on the volume's − or + button, or each step while it's held.
+    fn step_volume(&mut self, direction: StepDirection, provider: Option<&DesktopProvider>) {
+        let Some(current) = self.levels.volume else {
+            return; // not known (yet): a step from 0 could be a jump
+        };
+        let value = match direction {
+            StepDirection::Down => current.saturating_sub(VOLUME_STEP_PERCENT),
+            StepDirection::Up => current.saturating_add(VOLUME_STEP_PERCENT).min(100),
+        };
+        self.levels.volume = Some(value);
+        self.volume_set_at = Some(self.now);
+        self.dirty = true;
+        dispatch_desktop(provider, DesktopAction::SetVolume(value));
     }
 
     /// Sets the display brightness or keyboard backlight from its slider (or icon).
@@ -2437,6 +2457,13 @@ impl RendererSession {
         self.dirty = true;
     }
 
+    /// Which sliders are buttons instead.
+    fn set_level_buttons(&mut self, buttons: LevelButtons) {
+        self.stock = self.stock.with_level_buttons(buttons);
+        self.input.set_stock(self.stock);
+        self.dirty = true;
+    }
+
     fn set_theme(&mut self, theme: Theme) {
         self.speakers.set_theme(theme);
         for row in &mut self.rows {
@@ -2635,7 +2662,18 @@ impl RendererSession {
         }
     }
 
+    /// A tap on the prompt of a locked bar. A lock screen asks again at once after a cancel, so a
+    /// cancel would seem to do nothing, and cost a try. The sensor still unlocks the computer.
+    fn hide_prompt(&mut self) {
+        self.prompt_hidden = true;
+        self.set_overlay(None, None);
+        // The finger is still down, and isn't for what's under the prompt.
+        self.input.cancel_touches();
+    }
+
     fn set_overlay(&mut self, state: Option<OverlayState>, progress: Option<u8>) {
+        let state = state.filter(|_| !self.prompt_hidden);
+        let progress = progress.filter(|_| state.is_some());
         if self.overlay_state == state && self.enrollment_progress == progress {
             return;
         }
@@ -2921,6 +2959,7 @@ impl RendererSession {
         if self.display_off != dark {
             self.display_off = dark;
             if dark {
+                self.prompt_hidden = false;
                 self.input.cancel_touches();
             }
             self.dirty = true;
@@ -2933,7 +2972,7 @@ impl RendererSession {
         }
     }
 
-    fn set_desktop_state(&mut self, state: DesktopState) -> Result<(), BuiltinRendererError> {
+    fn set_desktop_state(&mut self, state: DesktopState) {
         if crate::record::active() {
             crate::record::event(&format!(
                 "desktop volume={:?} muted={}",
@@ -2952,36 +2991,28 @@ impl RendererSession {
                 self.levels.muted = state.muted;
                 self.dirty = true;
             }
-            return Ok(());
+            return;
         }
         if !self.input.is_idle() {
             self.pending_desktop_state = Some(state);
-            return Ok(());
+            return;
         }
-        self.apply_desktop_state(state)
+        self.apply_desktop_state(state);
     }
 
-    fn apply_pending_desktop_state(&mut self) -> Result<(), BuiltinRendererError> {
+    fn apply_pending_desktop_state(&mut self) {
         if !self.input.is_idle() {
-            return Ok(());
+            return;
         }
         let Some(state) = self.pending_desktop_state.take() else {
-            return Ok(());
+            return;
         };
-        self.apply_desktop_state(state)
+        self.apply_desktop_state(state);
     }
 
-    fn apply_desktop_state(&mut self, state: DesktopState) -> Result<(), BuiltinRendererError> {
+    fn apply_desktop_state(&mut self, state: DesktopState) {
         let capabilities = self.hardware_capabilities | desktop_stock_capabilities(state);
-        let stock = StockBar::new(
-            self.dimensions.width(),
-            self.dimensions.height(),
-            capabilities,
-        )
-        .map_err(|_| BuiltinRendererError::Negotiation)?
-        .with_function_row_first(self.stock.function_row_first())
-        .with_theme(self.stock.theme());
-        let stock = self.with_row(stock);
+        let stock = self.with_row(self.stock.with_capabilities(capabilities));
         self.stock = stock;
         self.input.set_stock(stock);
         self.levels.volume = self.reported_volume(state.volume);
@@ -2989,7 +3020,6 @@ impl RendererSession {
         self.desktop_state = state;
         self.pending_desktop_state = None;
         self.dirty = true;
-        Ok(())
     }
 
     fn allocate_request(&mut self, kind: PendingRequest) -> Result<u32, BuiltinRendererError> {
@@ -3677,9 +3707,7 @@ mod tests {
             false,
         );
         let chosen = session.stock.extra_bounds(0).unwrap();
-        session
-            .apply_desktop_state(DesktopState::default())
-            .unwrap();
+        session.apply_desktop_state(DesktopState::default());
         assert_eq!(session.stock.extra_bounds(0), Some(chosen));
     }
 
@@ -3887,9 +3915,7 @@ mod tests {
             muted: true,
             display_off: false,
         };
-        session
-            .set_desktop_state(state)
-            .expect("apply desktop state");
+        session.set_desktop_state(state);
         assert_eq!(session.desktop_state, state);
         assert_eq!(session.levels.volume, Some(61));
         assert!(session.levels.muted);
@@ -3905,9 +3931,7 @@ mod tests {
             .unwrap()
         );
 
-        session
-            .set_desktop_state(DesktopState::default())
-            .expect("withdraw desktop state");
+        session.set_desktop_state(DesktopState::default());
         assert_eq!(session.levels.volume, None);
         assert!(!session.levels.muted);
         assert_eq!(
@@ -3930,16 +3954,12 @@ mod tests {
             muted: false,
             display_off: false,
         };
-        session
-            .set_desktop_state(state)
-            .expect("apply authoritative audio state");
+        session.set_desktop_state(state);
         session.levels.volume = Some(87);
         session.levels.muted = true;
         session.dirty = false;
 
-        session
-            .set_desktop_state(state)
-            .expect("reconcile unchanged authoritative state");
+        session.set_desktop_state(state);
 
         assert_eq!(session.desktop_state, state);
         assert_eq!(session.levels.volume, Some(42));
@@ -3960,9 +3980,7 @@ mod tests {
             muted: false,
             display_off: false,
         };
-        session
-            .set_desktop_state(state)
-            .expect("defer desktop state");
+        session.set_desktop_state(state);
         assert_eq!(session.desktop_state, DesktopState::default());
         assert_eq!(session.pending_desktop_state, Some(state));
 
@@ -3970,9 +3988,7 @@ mod tests {
             .input
             .ingest(&input(2, false, Vec::new()), None)
             .expect("finish active touch");
-        session
-            .apply_pending_desktop_state()
-            .expect("apply deferred desktop state");
+        session.apply_pending_desktop_state();
         assert_eq!(session.desktop_state, state);
         assert_eq!(session.pending_desktop_state, None);
     }
@@ -5478,6 +5494,66 @@ mod tests {
     }
 
     #[test]
+    fn a_held_button_repeats_and_a_tap_steps_once() {
+        let dimensions = DisplayDimensions::new(2_170, 60).unwrap();
+        let ids = RequestIds { next: 2 };
+        let mut session =
+            RendererSession::new(dimensions, ids, StockCapabilities::default()).unwrap();
+        session.set_level_buttons(LevelButtons {
+            volume: true,
+            ..LevelButtons::default()
+        });
+        let reported = DesktopState {
+            capabilities: DesktopCapabilities::AUDIO,
+            volume: Some(50),
+            muted: false,
+            display_off: false,
+        };
+        // The buttons stay when the desktop's state comes in.
+        session.set_desktop_state(reported);
+        let up = StockAction::StepVolume(StepDirection::Up);
+        let mut touch = |ms, down: bool| {
+            let contacts = if down {
+                vec![contact(1, 2_050, 30)]
+            } else {
+                Vec::new()
+            };
+            let now = Duration::from_millis(ms);
+            let input = &mut session.input;
+            let actions = input
+                .ingest_at(&input_frame(ms, contacts), None, now)
+                .unwrap()
+                .actions;
+            (actions, input.take_repeat(now))
+        };
+        assert_eq!(touch(1_000, true), (vec![], None));
+        assert_eq!(touch(1_100, false), (vec![up], None));
+        assert_eq!(touch(2_000, true), (vec![], None));
+        assert_eq!(touch(2_350, true), (vec![], Some(up)));
+        assert_eq!(touch(2_360, true), (vec![], None));
+        assert_eq!(touch(2_440, true), (vec![], Some(up)));
+        // Letting go after that isn't one more.
+        assert_eq!(touch(2_450, false), (vec![], None));
+
+        let connection = inert_connection();
+        session.now = Duration::from_secs(10);
+        session.dispatch(up, &connection, None).unwrap();
+        session.dispatch(up, &connection, None).unwrap();
+        assert_eq!(session.levels.volume, Some(62));
+        // A report from before the steps doesn't undo them.
+        session.set_desktop_state(reported);
+        assert_eq!(session.levels.volume, Some(62));
+        // Not known: nothing to step from.
+        session.levels.volume = None;
+        session.dispatch(up, &connection, None).unwrap();
+        assert_eq!(session.levels.volume, None);
+    }
+
+    fn input_frame(ms: u64, contacts: Vec<InputContact>) -> WireInputFrame {
+        input(ms, false, contacts)
+    }
+
+    #[test]
     fn volume_reports_do_not_pull_back_a_slider_just_set() {
         let mut session = session();
         let connection = inert_connection();
@@ -5487,7 +5563,7 @@ mod tests {
             muted: false,
             display_off: false,
         };
-        session.set_desktop_state(reported(70)).unwrap();
+        session.set_desktop_state(reported(70));
         assert_eq!(session.levels.volume, Some(70));
         session.now = Duration::from_secs(10);
         session
@@ -5498,11 +5574,11 @@ mod tests {
             )
             .unwrap();
         // A lagging report during the drag (or just after) is ignored...
-        session.set_desktop_state(reported(55)).unwrap();
+        session.set_desktop_state(reported(55));
         assert_eq!(session.levels.volume, Some(30));
         // ...and a report once it has settled is shown.
         session.now = Duration::from_secs(10) + LIGHT_SETTLE;
-        session.set_desktop_state(reported(31)).unwrap();
+        session.set_desktop_state(reported(31));
         assert_eq!(session.levels.volume, Some(31));
     }
 

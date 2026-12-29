@@ -82,6 +82,8 @@ pub mod measure;
 mod media;
 pub mod meters;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod new_config;
+#[cfg(not(target_arch = "wasm32"))]
 mod overlay_labels;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod overlay_state;
@@ -99,13 +101,13 @@ pub mod saver_page;
 pub mod scenes;
 #[cfg(not(target_arch = "wasm32"))]
 mod screen;
-mod stock_art;
-// Generated upstream art; the slider row no longer draws the −/+ icons.
 pub mod spectrum;
-#[allow(dead_code)]
+mod stock_art;
 mod stock_icons;
 mod stock_labels;
 pub mod stock_slice;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod stop;
 mod text;
 mod text_glyphs;
 #[cfg(not(target_arch = "wasm32"))]

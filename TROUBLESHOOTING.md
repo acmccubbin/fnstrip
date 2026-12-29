@@ -13,16 +13,17 @@ touches, Fn, and Esc and the F-keys. fnstrip only draws the bar and says what wa
 problem belongs to, try T1Bridge's own bar for a moment:
 
 ```sh
-mv ~/.config/t1bridge/renderer ~/.config/t1bridge/renderer.off
-systemctl --user restart t1-touchbar.service
+~/.local/bin/fnstrip --stop
 ```
 
 If the problem is still there, it's T1Bridge's. To come back to fnstrip:
 
 ```sh
-mv ~/.config/t1bridge/renderer.off ~/.config/t1bridge/renderer
-systemctl --user restart t1-touchbar.service
+~/.local/bin/fnstrip --start
 ```
+
+(Up to 0.8.1, by hand: rename `~/.config/t1bridge/renderer` to `renderer.off`, or back, and
+`systemctl --user restart t1-touchbar.service`.)
 
 What follows was true of T1Bridge 0.1.12. Some fixes come from other people's reports, linked with each: where
 fnstrip's author hasn't tried one, it says so.

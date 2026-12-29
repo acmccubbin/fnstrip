@@ -14,12 +14,15 @@ const NATIVE_PLATE_HEIGHT: u32 = 60;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum Symbol {
+    DisplayDown,
     DisplayUp,
+    KeyboardDown,
     KeyboardUp,
     Previous,
     PlayPause,
     Next,
     Mute,
+    VolumeDown,
     VolumeUp,
     CameraOn,
     CameraOff,
@@ -294,6 +297,9 @@ pub(crate) fn draw_symbol_with_halo(
         Symbol::Thermometer => {
             return draw_shape(frame, bounds, symbol, THERMOMETER_SIZE, color, thermometer);
         }
+        Symbol::DisplayDown => stock_icons::DISPLAY_DOWN,
+        Symbol::KeyboardDown => stock_icons::KEYBOARD_DOWN,
+        Symbol::VolumeDown => stock_icons::VOLUME_DOWN,
         Symbol::DisplayUp => stock_icons::DISPLAY_UP,
         Symbol::KeyboardUp => stock_icons::KEYBOARD_UP,
         Symbol::Previous => stock_icons::PREVIOUS,

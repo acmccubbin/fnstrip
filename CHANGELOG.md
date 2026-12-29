@@ -11,6 +11,27 @@ notes here say so. New features come with new settings, which do nothing until y
 to turn them off. The tests
 load the configs of past releases, to keep it that way.
 
+## [0.8.2] - 2026-12-28
+
+Buttons instead of sliders if you prefer them, and an easy way to see T1Bridge's own bar. Without the new settings, the bar
+looks and works as it did.
+
+### Added
+
+- **Buttons instead of sliders:** `display_brightness`, `keyboard_brightness` and `volume` can each be `"buttons"`: the − and +
+  of T1Bridge's own bar, in the slider's place. Hold one to repeat. The volume also gets a mute button, green while it's muted.
+- **`fnstrip --new-config`** shows you the settings that came after you made your config. It copies your config folder to
+  `~/.config/fnstrip-new`, and adds those that yours doesn't have, explained and commented out. Your own folder isn't changed, and it
+  says how to change over. `fnstrip --check` names them too.
+- **`fnstrip --stop`** shows T1Bridge's own bar, to compare or to find out where a problem comes from, and **`fnstrip --start`**
+  brings fnstrip back.
+
+### Fixed
+
+- **The ✕ of the Touch ID prompt works on a locked bar.** It cancelled the prompt, but a lock screen such as Omarchy's asks again at once,
+  so it seemed to do nothing. Now it hides the prompt until the next lock, or until the screen has been off, and the volume and (with Fn held)
+  F1 to F12 are there again. Your finger on the sensor still unlocks. On a bar that isn't locked, it cancels, as before.
+
 ## [0.8.1] - 2026-12-28
 
 Fn remembers where you were, and the F-keys can stay. This one changes how Fn works without a change to your config:
@@ -400,7 +421,8 @@ every 30 seconds. The `net` meter never counts the T1's own link to the Mac.
 - fnstrip carries a modified copy of T1Bridge's renderer, so T1Bridge fixes to it need merging
   by hand.
 
-[Unreleased]: https://github.com/acmccubbin/fnstrip/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/acmccubbin/fnstrip/compare/v0.8.2...HEAD
+[0.8.2]: https://github.com/acmccubbin/fnstrip/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/acmccubbin/fnstrip/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/acmccubbin/fnstrip/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/acmccubbin/fnstrip/compare/v0.6.0...v0.7.0

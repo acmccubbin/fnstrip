@@ -774,6 +774,10 @@ fn check_renderer_link(machine: &Machine) -> Finding {
         return problem("no HOME: can't find ~/.config/t1bridge/renderer");
     };
     let Ok(metadata) = fs::symlink_metadata(&link) else {
+        if link.parent().is_some_and(crate::stop::is_stopped) {
+            return note("fnstrip is stopped (fnstrip --stop): T1Bridge draws its own bar")
+                .tell("to start it: fnstrip --start");
+        }
         let finding = problem(format!(
             "{} isn't set: T1Bridge draws its built-in bar, not fnstrip",
             link.display()
@@ -1006,6 +1010,14 @@ fn check_config(machine: &Machine, given: Option<&Path>) -> (Vec<Finding>, Confi
     );
     if !own {
         return (findings, config);
+    }
+    let missing = crate::new_config::missing(&text);
+    if !missing.is_empty() {
+        findings.push(good(format!(
+            "settings it doesn't mention, so at their defaults: {} (fnstrip --new-config explains \
+             them in a copy)",
+            missing.join(", ")
+        )));
     }
     let (config, problems) = Config::read();
     let known = problems.iter().filter(|known| {
@@ -1787,9 +1799,17 @@ pub fn at_a_glance() -> Option<String> {
         .map(PathBuf::from)
         .or_else(|| Some(PathBuf::from(env::var_os("HOME")?).join(".config")))?;
     let this = env::current_exe().ok()?;
-    let renderer = config_home.join("t1bridge/renderer");
+    let directory = config_home.join("t1bridge");
+    let stopped = crate::stop::is_stopped(&directory);
+    let renderer = directory.join(if stopped { "renderer.off" } else { "renderer" });
     if !same_file(&renderer, &this) && !same_contents(&renderer, &this) {
         return None;
+    }
+    if stopped {
+        return Some(format!(
+            "fnstrip {} is stopped, and T1Bridge draws its own bar. To start it: fnstrip --start",
+            crate::BUILD
+        ));
     }
     let running = instance::holder().map(|holder| holder.version);
     Some(glance(crate::BUILD, running.as_deref()))

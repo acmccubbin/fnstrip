@@ -265,13 +265,11 @@ fn locking_closes_about_and_the_screensaver_page() {
 #[test]
 fn a_dark_bar_stays_dark_when_it_locks() {
     let mut bar = Bar::new("dark");
-    bar.session
-        .set_desktop_state(DesktopState {
-            capabilities: DesktopCapabilities::DISPLAY_POWER,
-            display_off: true,
-            ..DesktopState::default()
-        })
-        .unwrap();
+    bar.session.set_desktop_state(DesktopState {
+        capabilities: DesktopCapabilities::DISPLAY_POWER,
+        display_off: true,
+        ..DesktopState::default()
+    });
     bar.screen(LOCKED);
     bar.session.check_lock();
     assert!(bar.pixels().iter().all(|byte| *byte == 0));
@@ -362,6 +360,10 @@ fn a_touch_id_prompt_leaves_the_padlock_and_sliders() {
     // The volume is under the prompt.
     for x in [from + 5, 1_700, VOLUME] {
         assert!(bar.tap(x).is_empty(), "at {x}");
+        // The tap may have hidden it (see below): the next one is for a prompt, too.
+        bar.session.prompt_hidden = false;
+        bar.session
+            .set_overlay(Some(OverlayState::Authenticate), None);
     }
     // The F-keys don't show, so they don't work.
     bar.input(true, None);
@@ -379,6 +381,72 @@ fn a_touch_id_prompt_leaves_the_padlock_and_sliders() {
         .set_overlay(Some(OverlayState::Authenticate), None);
     bar.wait(500);
     assert!(bar.tap(BUTTON).is_empty());
+}
+
+/// 2026-12-28: its ✕ seemed to do nothing, as Omarchy's lock screen asks again at once.
+#[test]
+fn a_tap_on_a_locked_bars_prompt_hides_it() {
+    let asks = |bar: &mut Bar| {
+        // As the renderer does all the time, and the lock screen after each try.
+        for state in [
+            None,
+            Some(OverlayState::Retry),
+            Some(OverlayState::Authenticate),
+        ] {
+            bar.session.set_overlay(state, None);
+            bar.wait(50);
+        }
+        bar.session.overlay_state
+    };
+    let volume_up = [StockAction::StepVolume(StepDirection::Up)];
+    let prompt = Some(OverlayState::Authenticate);
+    // On the prompt's words, over the volume's + button.
+    let words = 2_050;
+    let mut bar = Bar::new("hide");
+    bar.session.set_level_buttons(LevelButtons {
+        volume: true,
+        ..LevelButtons::default()
+    });
+    bar.screen(LOCKED);
+    bar.session.check_lock();
+    assert_eq!(asks(&mut bar), prompt);
+
+    // The tap that hides it does nothing else, however long it takes.
+    assert!(bar.input(false, Some(words)).is_empty());
+    assert_eq!(bar.session.overlay_state, None);
+    for _ in 0..10 {
+        bar.wait(100);
+        assert!(bar.input(false, Some(words)).is_empty());
+        assert!(bar.session.input.pressed().is_none());
+    }
+    assert!(bar.input(false, None).is_empty());
+    assert_eq!(asks(&mut bar), None, "it stays hidden");
+    assert_eq!(bar.tap(words), volume_up);
+    // It's as locked as before.
+    assert!(bar.tap(PADLOCK).is_empty());
+    assert!(bar.session.locked && bar.session.shaken_at.is_some());
+
+    // The screen went off: whoever wakes it sees the prompt.
+    screen_power(&mut bar, DesktopCapabilities::DISPLAY_POWER, true);
+    screen_power(&mut bar, DesktopCapabilities::DISPLAY_POWER, false);
+    assert_eq!(asks(&mut bar), prompt);
+
+    // So does the next lock.
+    bar.tap(words);
+    assert_eq!(asks(&mut bar), None);
+    bar.screen(UNLOCKED);
+    bar.session.check_lock();
+    bar.screen(LOCKED);
+    bar.session.check_lock();
+    assert_eq!(asks(&mut bar), prompt);
+
+    // Unlocked, it's a real cancel, and the prompt goes when T1Bridge says so.
+    bar.screen(UNLOCKED);
+    bar.session.check_lock();
+    bar.wait(3_000);
+    assert_eq!(asks(&mut bar), prompt);
+    bar.input(false, Some(words));
+    assert_eq!(bar.session.overlay_state, prompt);
 }
 
 /// The middle of the keyboard light's slider.
@@ -400,13 +468,11 @@ fn heard(activity: &std::sync::mpsc::Receiver<()>) -> bool {
 }
 
 fn screen_power(bar: &mut Bar, capabilities: DesktopCapabilities, off: bool) {
-    bar.session
-        .set_desktop_state(DesktopState {
-            capabilities,
-            display_off: off,
-            ..DesktopState::default()
-        })
-        .unwrap();
+    bar.session.set_desktop_state(DesktopState {
+        capabilities,
+        display_off: off,
+        ..DesktopState::default()
+    });
 }
 
 /// 2026-12-28: the screen went off under a finger that was moving a slider.

@@ -1,0 +1,4 @@
+# What was new in fnstrip 0.8.2: buttons instead of sliders. Never edit: see ../README.md.
+display_brightness = "buttons"
+keyboard_brightness = "slider"
+volume = "buttons"

@@ -16,7 +16,8 @@ use fnstrip::config::{self, Config};
 use fnstrip::desktop_provider::{PROVIDER_ENVIRONMENT, resolve_provider_path};
 use fnstrip::doctor::{self, Mode};
 use fnstrip::{
-    BUILD, DEVELOPMENT, RELEASE_SOURCE, SOURCE, T1BRIDGE, VERSION, instance, measure, preview,
+    BUILD, DEVELOPMENT, RELEASE_SOURCE, SOURCE, T1BRIDGE, VERSION, instance, measure, new_config,
+    preview, stop,
 };
 
 const PREVIEW_FILE: &str = "fnstrip-preview.png";
@@ -39,10 +40,15 @@ fn help() -> String {
          \x20 --measure [SECONDS] [SCREENSAVER]...\n\
          \x20                           what the bar costs in CPU and how smoothly it runs, as it\n\
          \x20                           is and with your screensaver, or others: all, \"plasma:2 ocean\"\n\
+         \x20 --new-config [FOLDER]     copy your config folder (to ~/.config/fnstrip-new, or FOLDER),
+         \x20                           and add the settings yours doesn't have, explained and
+         \x20                           commented out; your own folder isn't changed
          \x20 --print-default-config    print the built-in default config, every setting explained\n\
          \x20 --restart                 restart the running fnstrip: it reads the config again,\n\
          \x20                           and runs a newly installed fnstrip (also on the About page:\n\
          \x20                           double-tap Fn, hold, tap About)\n\
+         \x20 --stop                    show T1Bridge's own bar instead, until --start
+         \x20 --start                   start fnstrip again after --stop
          \x20 --render                  render even in a terminal (for debugging, with T1Bridge's\n\
          \x20                           own renderer stopped)\n\
          \x20 -V, --version             print the version\n\
@@ -93,6 +99,23 @@ fn main() -> ExitCode {
             measure::run(&words)
         }
         Some("--restart") if arguments.len() == 1 => restart_command(),
+        Some("--new-config") => {
+            if arguments.len() > 2 {
+                return usage("--new-config takes at most one folder");
+            }
+            let folder = arguments.get(1).map(PathBuf::from);
+            let odd = |name: &str| name.is_empty() || name.starts_with('-');
+            if folder
+                .as_ref()
+                .and_then(|name| name.to_str())
+                .is_some_and(odd)
+            {
+                return usage("--new-config takes the name of a new folder");
+            }
+            tell(new_config::run(folder.as_deref()))
+        }
+        Some("--stop") if arguments.len() == 1 => tell(stop::stop()),
+        Some("--start") if arguments.len() == 1 => tell(stop::start()),
         Some("--render") if arguments.len() == 1 => render(false),
         // How a restarting fnstrip starts its replacement.
         Some("--render") if arguments.len() == 2 && arguments[1] == "--restarted" => render(true),
@@ -114,6 +137,19 @@ fn main() -> ExitCode {
             "unknown option {}",
             arguments[0].to_string_lossy()
         )),
+    }
+}
+
+fn tell(outcome: Result<String, String>) -> ExitCode {
+    match outcome {
+        Ok(done) => {
+            println!("{done}");
+            ExitCode::SUCCESS
+        }
+        Err(problem) => {
+            eprintln!("fnstrip: {problem}");
+            ExitCode::FAILURE
+        }
     }
 }
 
@@ -172,6 +208,10 @@ fn preview_command(arguments: &[OsString]) -> ExitCode {
 /// Asks the running renderer to restart, and waits (briefly) for it to take the request.
 fn restart_command() -> ExitCode {
     let Some(holder) = instance::holder() else {
+        if stop::stopped() {
+            eprintln!("fnstrip: it's stopped; to start it: fnstrip --start");
+            return ExitCode::FAILURE;
+        }
         eprintln!(
             "fnstrip: no fnstrip is running (to start T1Bridge's: \
              systemctl --user restart t1-touchbar.service)"

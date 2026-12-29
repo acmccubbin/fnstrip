@@ -75,7 +75,8 @@ pub fn render(config: &Config, faces: Vec<Vec<Option<Face>>>) -> Result<Vec<u8>,
     let base = StockBar::new(WIDTH, HEIGHT, all)
         .map_err(|error| format!("{error:?}"))?
         .with_theme(config.theme)
-        .with_function_row_first(config.function_row_first);
+        .with_function_row_first(config.function_row_first)
+        .with_level_buttons(config.level_buttons);
     let levels = StockLevels {
         display_brightness: Some(70),
         keyboard_backlight: Some(40),

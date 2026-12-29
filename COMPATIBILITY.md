@@ -40,6 +40,7 @@ Mint, but with a version from before these.
 **What you should see.** Lock the screen, and within about a second the bar shows a padlock, the time and the battery. Esc,
 brightness, the keyboard light and volume still work, and F1 to F12 with Fn held if there's no Touch ID prompt (on Omarchy there is one while the screen is on). Your buttons, rows, the media buttons and the About page
 don't: tapping where they were shakes the padlock. A Touch ID prompt takes the end by the sensor, where the volume is.
+A tap on the prompt hides it until the next lock, or until the screen has been off; your finger on the sensor still unlocks.
 Unlock, and the padlock springs open and your row comes back.
 
 **How it knows.** It asks Hyprland, or if there's none, logind (its `LockedHint`). Many lock screens don't tell logind
