@@ -56,7 +56,8 @@ see [tiny-dfr](https://github.com/AsahiLinux/tiny-dfr) from the Asahi Linux proj
 
 ## Requirements
 
-- A working T1Bridge install, at the version pinned in `Cargo.toml`.
+- A working [T1Bridge](https://github.com/standardagents/t1bridge/releases) install, version 0.1.12. It's at the top of T1Bridge's release list, as a
+  "Pre-release": the one GitHub calls "Latest", 0.1.2, is older, and fnstrip hasn't been tried with it.
 - Rust 1.89 or newer, to build from source (or a release binary, below).
 - For the brightness and keyboard sliders: nothing extra. systemd's logind sets them, with no
   `sudo`, groups or udev rules (`brightnessctl` is used only if that fails).
