@@ -89,8 +89,8 @@ jobs:
             $0 ~ "^## \\[" version "\\]" { keep = 1; next }
             keep && /^## \[/ { exit }
             keep { print }
-          ' CHANGELOG.md > notes.md
-          cat >> notes.md <<EOF
+          ' CHANGELOG.md > wrapped.md
+          cat >> wrapped.md <<EOF
 
           ## Install
 
@@ -104,6 +104,9 @@ jobs:
           ./$name
           \`\`\`
           EOF
+          # GitHub would show the line breaks of wrapped text.
+          python3 tools/unwrap_markdown.py < wrapped.md > notes.md
+          cat notes.md
           ls -l dist
       - name: Publish
         if: env.TAG != ''
