@@ -354,6 +354,17 @@ systemctl --user restart t1-touchbar.service
 - **Upstream changes:** the renderer here is a modified copy of T1Bridge's, so its later fixes
   need merging by hand.
 
+## Credits and related projects
+
+- **[T1Bridge](https://github.com/standardagents/t1bridge)** (MIT): the renderer here began as a copy of its built-in one, and
+  T1Bridge still does all the work with the hardware and Touch ID.
+- **[barkeep](https://github.com/mgd34msu/barkeep)** (GPL-2.0): a Touch Bar for the 13" 2016 MacBook Pro on Linux, with its own
+  drivers. It had keys that run commands, live readouts and a preview before fnstrip did, and we knew of it when we started. None of its code is
+  used here.
+- **[tiny-dfr](https://github.com/AsahiLinux/tiny-dfr)**: the Touch Bar on T2 and Apple Silicon Macs.
+
+What came from where, and what we learned on the way: [the story of fnstrip](https://www.mccubbin.info/fnstrip/story.html).
+
 ## How it was made
 
 Written with substantial help from an AI coding assistant (Claude), under human direction and

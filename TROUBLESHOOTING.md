@@ -34,6 +34,7 @@ fnstrip's author hasn't tried one, it says so.
 - [Fn does nothing](#fn-does-nothing)
 - [The F-keys stay after Page Down or forward delete](#the-f-keys-stay-after-page-down-or-forward-delete)
 - [A button does nothing, but its command works in a terminal](#a-button-does-nothing-but-its-command-works-in-a-terminal)
+- [The fingerprint reader stops working](#the-fingerprint-reader-stops-working)
 - [Holding Esc doesn't work](#holding-esc-doesnt-work)
 - [The bar doesn't lock with the screen, or stays locked](#the-bar-doesnt-lock-with-the-screen-or-stays-locked)
 - [The bar stays lit, or the screen turns off while you use the bar](#the-bar-stays-lit-or-the-screen-turns-off-while-you-use-the-bar)
@@ -173,6 +174,20 @@ the service:
 [Service]
 Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
 ```
+
+## The fingerprint reader stops working
+
+If it worked for a while and then not at all, it may be a limit that T1Bridge's users have run into: after about 68
+fingerprint sessions, the T1 chip accepts no more. A lock screen that keeps asking for a finger uses them up while
+you're away. See T1Bridge's [issue 14](https://github.com/standardagents/t1bridge/issues/14). This shows whether it's that:
+
+```sh
+journalctl -b -u t1bridge-keybag | grep 'keybag failed'
+```
+
+Lines with `load biometric keybag failed`, again and again, mean it is. Your password still works. A restart cleared it on
+the Mac fnstrip is made on; others shut down fully. fnstrip has no part in Touch ID, except that a tap on its
+prompt cancels a session while the screen is unlocked. While it's locked, a tap only hides the prompt, and your finger still works.
 
 ## Holding Esc doesn't work
 

@@ -51,15 +51,42 @@ Between releases the version ends in `-dev` (`0.8.2-dev` on the way to 0.8.2).
 
 1. Set the version, without `-dev`, in `Cargo.toml` and `web/Cargo.toml`, `cargo build` (updates
    `Cargo.lock`), date the CHANGELOG section, and run
-   `python3 tools/changelog_to_page.py`, which puts it on the project page. The page's "What's new" also has
-   highlights, written by hand: add the new version's, and drop the oldest of the two.
+   `python3 tools/changelog_to_page.py`, which puts it on the story page (`docs/story.html`). The main page's "What's new" has
+   highlights, written by hand: replace them with the new version's.
 2. Record the source: `cargo run --quiet -- --version` prints `source <fingerprint>`; in
    `RELEASE-SOURCE`, replace the previous release's line with `<version> <fingerprint>`, and check that
    `cargo run --quiet -- --version` now names the build without `+modified`. Any later change
    to a file the fingerprint covers (see `build.rs`) means doing this again.
-3. Commit, wait for CI, and run the Release workflow by hand on `main`, which tries everything but
+3. Check that [everything says the same](#everything-says-the-same).
+4. Commit, wait for CI, and run the Release workflow by hand on `main`, which tries everything but
    publishing (a tag can't be moved afterwards). Then push an annotated tag `v<version>`. The release workflow refuses
    a tag whose build says `+modified`.
+
+### Changing only the page or the docs
+
+The project page (`docs/`), `README.md` and the other guides aren't part of the program, so changing them needs no new
+version, tag or CHANGELOG entry:
+
+1. Start from `main`, not `dev`: the page describes the latest release, so what's coming stays on `dev`.
+2. Check that [everything says the same](#everything-says-the-same).
+3. Commit to `main`, wait for CI, publish the page, and merge `main` into `dev`.
+
+If the change touches a file the build fingerprint covers (the list in `build.rs`, such as `config/default.toml` or the
+built-in help), it changes the program, and waits for a release.
+
+### Everything says the same
+
+The same fact is often in several places: a workaround in the README, its cause on the story page, a setting in the
+default config. Before each release or page update, for everything that changed since the last one:
+
+- Search for it everywhere: `README.md`, `TROUBLESHOOTING.md`, `COMPATIBILITY.md`, `SECURITY.md`, `docs/*.html`,
+  `config/default.toml`, `examples/`, the issue forms, `--help` and `--check`, and comments in the code.
+- A fixed problem isn't described as open anywhere, a workaround that's no longer needed is gone, and a removed or
+  changed behaviour isn't still explained the old way.
+- Issues in other projects that we link to: look at each again. Is it still open, and is what we say about it still true?
+- "Tried" and "should work" still match what was really tried.
+
+`CHANGELOG.md` is the exception: it's history, so what past versions say stays.
 
 By contributing, you agree your work is released under the project's MIT license.
 

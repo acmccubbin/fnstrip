@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Puts CHANGELOG.md on the project page: each `<!-- changes VERSION -->` … `<!-- /changes -->` in
-docs/index.html gets that version's changes to unfold, and `<!-- changes older -->` those of every version
+"""Puts CHANGELOG.md on the project pages: each `<!-- changes VERSION -->` … `<!-- /changes -->` in
+docs/*.html gets that version's changes to unfold, and `<!-- changes older -->` those of every version
 without a place of its own: the ones after the newest SHOWN versions together in one more to unfold. Changes not released yet count as the version in Cargo.toml.
 
 Run from the project root after editing CHANGELOG.md: python3 tools/changelog_to_page.py
@@ -12,7 +12,7 @@ import re
 import sys
 import tomllib
 
-PAGE = pathlib.Path("docs/index.html")
+PAGES = sorted(pathlib.Path("docs").glob("*.html"))
 FILES = "https://github.com/acmccubbin/fnstrip/blob/main/"
 SHOWN = 3
 PLACE = re.compile(r"(<!-- changes (\S+) -->\n).*?([ ]*<!-- /changes -->)", re.S)
@@ -93,12 +93,11 @@ def versions():
     return {name: entry for name, entry in found.items() if any(entry[1])}
 
 
-def main():
-    page = PAGE.read_text()
-    changes = versions()
+def update(path, changes, check):
+    page = path.read_text()
     placed = {name for _, name, _ in PLACE.findall(page)} - {"older"}
     if missing := placed - set(changes):
-        sys.exit(f"the page has a place for {', '.join(sorted(missing))}, which CHANGELOG.md doesn't")
+        sys.exit(f"{path} has a place for {', '.join(sorted(missing))}, which CHANGELOG.md doesn't")
 
     def unfold(name, title):
         date, lines = changes[name]
@@ -119,12 +118,20 @@ def main():
         return start + out + end
 
     filled = PLACE.sub(fill, page)
-    if "--check" in sys.argv[1:]:
+    if check:
         if filled != page:
-            sys.exit("docs/index.html is behind CHANGELOG.md: run python3 tools/changelog_to_page.py")
+            sys.exit(f"{path} is behind CHANGELOG.md: run python3 tools/changelog_to_page.py")
     else:
-        PAGE.write_text(filled)
-        print(f"{len(changes)} versions, {len(placed)} with a place of their own")
+        path.write_text(filled)
+    return len(PLACE.findall(page))
+
+
+def main():
+    changes = versions()
+    places = sum(update(path, changes, "--check" in sys.argv[1:]) for path in PAGES)
+    if not places:
+        sys.exit("no page has a place for the changes (<!-- changes older -->)")
+    print(f"{len(changes)} versions, {places} places on {len(PAGES)} pages")
 
 
 main()
