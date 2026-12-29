@@ -47,7 +47,7 @@ its version and misses every fix after it. If you do ship a patch, it shows as
 
 ## Releasing (maintainers)
 
-Between releases the version ends in `-dev` (`0.9.1-dev` on the way to 0.9.1).
+Between releases the version ends in `-dev` (`0.9.2-dev` on the way to 0.9.2).
 
 1. Set the version, without `-dev`, in `Cargo.toml` and `web/Cargo.toml`, `cargo build` (updates
    `Cargo.lock`), date the CHANGELOG section, and run
@@ -99,6 +99,9 @@ An update must never break or change someone's setup. So:
 - A new feature gets a new setting, which does nothing until it's used. Without it, the bar looks
   and behaves as it did. An exception is for the maintainer to decide, needs a setting that turns it off, and
   is said at the top of the release's notes (`fn_hold`, 0.8.1; `dim_after`, 0.9.0).
+- A new name for something: the old one keeps working and means the same. Say why it changed, in the docs and the release's
+  notes. An older fnstrip doesn't know the new one, so people download the examples of their own version, not of `main`
+  (`[[button]]`, 0.9.1).
 - What can be done in the config (a button, a row, an example) isn't built into fnstrip.
 
 `tests/configs` has the configs of past releases, and a test that loads them.

@@ -37,7 +37,7 @@ off by hand.
 Then add the camera button to fnstrip's config:
 
 ```toml
-[[extras]]
+[[button]]
 icon = "camera"
 command = "webcam toggle"
 status = "systemctl --user --quiet is-active t1-webcam.service"

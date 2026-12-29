@@ -11,13 +11,13 @@
 
 title = "Music"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 label = "⏮"
 command = "sh ~/.config/fnstrip/rows/music.sh previous"
 
-[[extras]]
+[[button]]
 # Lit while it plays, with how far it is and the time left. A tap plays or pauses.
 icon = "custom"
 side = "left"
@@ -28,26 +28,26 @@ text1 = "{left}"
 command = "sh ~/.config/fnstrip/rows/music.sh play"
 status = "sh ~/.config/fnstrip/rows/music.sh | grep -qx icon=⏸"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 label = "⏭"
 command = "sh ~/.config/fnstrip/rows/music.sh next"
 
-[[extras]]
+[[button]]
 # For podcasts and films, say. Change the seconds in the label and in the command.
 icon = "custom"
 side = "left"
 label = "Back\n10 s"
 command = "sh ~/.config/fnstrip/rows/music.sh seek 10-"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 label = "Forward\n30 s"
 command = "sh ~/.config/fnstrip/rows/music.sh seek 30+"
 
-[[extras]]
+[[button]]
 # Lit while it's on. Not every player has it: most browsers don't, nor does radio.
 icon = "custom"
 side = "left"
@@ -55,7 +55,7 @@ label = "Shuffle"
 command = "sh ~/.config/fnstrip/rows/music.sh shuffle"
 status = "sh ~/.config/fnstrip/rows/music.sh shuffling"
 
-[[extras]]
+[[button]]
 # Which player this row controls. With several open, a tap takes the next one, until it closes.
 icon = "custom"
 label = "Player"
@@ -64,7 +64,7 @@ every = "3s"
 text1 = "{player}"
 command = "sh ~/.config/fnstrip/rows/music.sh switch"
 
-[[extras]]
+[[button]]
 # The song and who it's by. A tap plays or pauses.
 icon = "custom"
 source_command = "sh ~/.config/fnstrip/rows/music.sh"
@@ -73,7 +73,7 @@ text1 = "{title}"
 text2 = "{artist}"
 command = "sh ~/.config/fnstrip/rows/music.sh play"
 
-[[extras]]
+[[button]]
 # Radio stations, in a row of their own: music/01-radio.toml.
 icon = "custom"
 label = "Radio ›"
@@ -85,19 +85,19 @@ opens = "music/radio"
 #
 # The player's own volume, not the computer's (not every player lets you):
 #
-# [[extras]]
+# [[button]]
 # icon = "custom"
 # label = "Music\nlouder"
 # command = "playerctl volume 0.1+"
 #
-# [[extras]]
+# [[button]]
 # icon = "custom"
 # label = "Music\nsofter"
 # command = "playerctl volume 0.1-"
 #
 # Start a player. systemd-run keeps it open when fnstrip restarts:
 #
-# [[extras]]
+# [[button]]
 # icon = "custom"
 # label = "Spotify"
 # command = "systemd-run --user --collect spotify"

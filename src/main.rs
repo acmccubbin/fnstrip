@@ -42,13 +42,15 @@ fn help() -> String {
          \x20                           is and with your screensaver, or others: all, \"plasma:2 ocean\"\n\
          \x20 --new-config [FOLDER]     copy your config folder (to ~/.config/fnstrip-new, or FOLDER),\n\
          \x20                           and add the settings yours doesn't have, explained and\n\
-         \x20                           commented out; your own folder isn't changed\n\
+         \x20                           commented out, and [[extras]] written as [[button]]; your own\n\
+         \x20                           folder isn't changed\n\
          \x20 --print-default-config    print the built-in default config, every setting explained\n\
          \x20 --restart                 restart the running fnstrip: it reads the config again,\n\
          \x20                           and runs a newly installed fnstrip (also on the About page:\n\
          \x20                           double-tap Fn, hold, tap About)\n\
-         \x20 --row [NAME]              show the row NAME (or main, menu) until Fn is tapped, for a script\n\
-         \x20                           or a keybinding; without NAME, leave the row that shows\n\
+         \x20 --row [NAME]              show a row until Fn is tapped, for a script or a keybinding: one of\n\
+         \x20                           yours, extras, menu, controls or function (F1-F12); without\n\
+         \x20                           NAME, leave the row that shows\n\
          \x20 --stop                    show T1Bridge's own bar instead, until --start\n\
          \x20 --start                   start fnstrip again after --stop\n\
          \x20 --render                  render even in a terminal (for debugging, with T1Bridge's\n\

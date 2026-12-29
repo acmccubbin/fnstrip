@@ -5,7 +5,7 @@
 
 title = "Meetings"
 
-[[extras]]
+[[button]]
 # Lit, with a spectrum of your voice, while the mic is live. This mutes it for every app, on any
 # desktop with PipeWire, as most have now.
 icon = "mic"
@@ -20,7 +20,7 @@ status = "! wpctl get-volume @DEFAULT_AUDIO_SOURCE@ | grep -q MUTED"
 # command = "pactl set-source-mute @DEFAULT_SOURCE@ toggle"
 # status = "pactl get-source-mute @DEFAULT_SOURCE@ | grep -q no"
 
-[[extras]]
+[[button]]
 # Your camera. It turns on and off with the app that uses it, and the button shows you what others
 # see, mirrored. A tap during a call blocks it, and another allows it again. Set up the camera
 # first: contrib/t1-webcam in fnstrip's repository.
@@ -28,7 +28,7 @@ icon = "camera"
 command = "webcam toggle"
 status = "systemctl --user --quiet is-active t1-webcam.service"
 
-[[extras]]
+[[button]]
 # Do not disturb. This is for Omarchy; for another desktop, put its two lines in place of these.
 icon = "custom"
 side = "left"
@@ -68,7 +68,7 @@ status = "test $(omarchy-shell notifications isDnd) = on"
 # command = "dunstctl set-paused toggle"
 # status = "test $(dunstctl is-paused) = true"
 
-[[extras]]
+[[button]]
 # Keeps the screen on and unlocked. This is Omarchy's Stay Awake (the cup in its bar), which
 # lasts until you turn it off; the others below also end when you log out.
 icon = "custom"
@@ -97,7 +97,7 @@ status = "test -e ~/.local/state/omarchy/indicators/stay-awake"
 # command = "systemctl --user stop fnstrip-awake || systemd-run --user --collect --unit=fnstrip-awake systemd-inhibit --what=idle sleep infinity"
 # status = "systemctl --user --quiet is-active fnstrip-awake"
 
-[[extras]]
+[[button]]
 # A tap on the timer starts it, pauses it and goes on again; it's lit while it runs. Reset clears it.
 # The - and + buttons take time off or add some: of the time left once it has started, or else of
 # its length, which it remembers (Reset on a clear timer goes back to the first length). For steps
@@ -108,7 +108,7 @@ icon = "custom"
 label = "-5 min"
 command = "sh ~/.config/fnstrip/rows/timer.sh meeting 30 add -5"
 
-[[extras]]
+[[button]]
 icon = "custom"
 label = "{icon}\nTimer"
 source_command = "sh ~/.config/fnstrip/rows/timer.sh meeting 30"
@@ -119,12 +119,12 @@ status = "test -e $XDG_RUNTIME_DIR/fnstrip-timer-meeting"
 warn = 80
 alert = 95
 
-[[extras]]
+[[button]]
 icon = "custom"
 label = "+5 min"
 command = "sh ~/.config/fnstrip/rows/timer.sh meeting 30 add 5"
 
-[[extras]]
+[[button]]
 icon = "custom"
 label = "Reset\ntimer"
 command = "sh ~/.config/fnstrip/rows/timer.sh meeting 30 reset"

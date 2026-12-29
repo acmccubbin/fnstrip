@@ -11,7 +11,7 @@
 
 title = "Languages"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 label = "{name1}"
@@ -20,7 +20,7 @@ every = "5s"
 command = "sh ~/.config/fnstrip/rows/languages.sh go 1"
 status = "sh ~/.config/fnstrip/rows/languages.sh is 1"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 label = "{name2}"
@@ -29,7 +29,7 @@ every = "5s"
 command = "sh ~/.config/fnstrip/rows/languages.sh go 2"
 status = "sh ~/.config/fnstrip/rows/languages.sh is 2"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 label = "{name3}"
@@ -39,25 +39,25 @@ command = "sh ~/.config/fnstrip/rows/languages.sh go 3"
 status = "sh ~/.config/fnstrip/rows/languages.sh is 3"
 
 # Emojis, in rows of their own: see the languages folder.
-[[extras]]
+[[button]]
 icon = "custom"
 image = "😀"
 label = "Faces ›"
 opens = "languages/faces"
 
-[[extras]]
+[[button]]
 icon = "custom"
 image = "👍"
 label = "Hands ›"
 opens = "languages/hands"
 
-[[extras]]
+[[button]]
 icon = "custom"
 image = "❤️"
 label = "Hearts ›"
 opens = "languages/hearts"
 
-[[extras]]
+[[button]]
 icon = "custom"
 image = "🎉"
 label = "Things ›"
@@ -76,7 +76,7 @@ opens = "languages/things"
 # One button, which shows the current language and goes to the next with a tap. It's handy in the
 # row you see most: put it in ~/.config/fnstrip/config.toml.
 #
-# [[extras]]
+# [[button]]
 # icon = "custom"
 # side = "left"
 # label = "{current}"
@@ -112,7 +112,7 @@ opens = "languages/things"
 #
 # KDE Plasma 6 (Plasma 5 has qdbus in place of qdbus6):
 #
-# [[extras]]
+# [[button]]
 # icon = "custom"
 # side = "left"
 # label = "Greek"

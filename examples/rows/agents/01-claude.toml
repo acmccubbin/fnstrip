@@ -8,7 +8,7 @@
 
 title = "Claude"
 
-[[extras]]
+[[button]]
 # The 5-hour limit, then the weekly one.
 icon = "custom"
 side = "left"
@@ -22,7 +22,7 @@ warn = 75
 alert = 95
 stale = "15m"
 
-[[extras]]
+[[button]]
 # How full the newest conversation is, and its model.
 icon = "custom"
 side = "left"
@@ -34,7 +34,7 @@ warn = 75
 alert = 90
 stale = "15m"
 
-[[extras]]
+[[button]]
 # Tokens Claude wrote, and in how many replies.
 icon = "custom"
 side = "left"
@@ -44,7 +44,7 @@ label = "Today"
 text1 = "{today.tokens} tokens"
 text2 = "{today.replies} replies"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 source_command = "sh ~/.config/fnstrip/rows/claude-history.sh"
@@ -53,7 +53,7 @@ label = "7 days"
 text1 = "{week.tokens} tokens"
 text2 = "{week.replies} replies"
 
-[[extras]]
+[[button]]
 # Your most used models: their share of the tokens. There can be ten, models.0 to models.9:
 # copy a button and change its number for more, or delete those that stay empty.
 icon = "custom"
@@ -63,7 +63,7 @@ label = "{models.0.name}"
 bar1 = "{models.0.share}"
 text2 = "{models.0.tokens} tokens"
 
-[[extras]]
+[[button]]
 icon = "custom"
 source_command = "sh ~/.config/fnstrip/rows/claude-history.sh"
 every = "10s"
@@ -71,7 +71,7 @@ label = "{models.1.name}"
 bar1 = "{models.1.share}"
 text2 = "{models.1.tokens} tokens"
 
-[[extras]]
+[[button]]
 icon = "custom"
 source_command = "sh ~/.config/fnstrip/rows/claude-history.sh"
 every = "10s"
@@ -79,7 +79,7 @@ label = "{models.2.name}"
 bar1 = "{models.2.share}"
 text2 = "{models.2.tokens} tokens"
 
-[[extras]]
+[[button]]
 icon = "custom"
 source_command = "sh ~/.config/fnstrip/rows/claude-history.sh"
 every = "10s"

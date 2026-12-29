@@ -1,7 +1,7 @@
 //! User configuration: `$XDG_CONFIG_HOME/fnstrip/config.toml` (else `~/.config/...`).
 //!
 //! The format is a TOML subset, parsed here so the crate stays std-only: `# comments`,
-//! `[[extras]]` table-array headers, a `[colors]` table, and `key = "basic"` or
+//! `[[button]]` (or `[[extras]]`, its name up to 0.9.0) table-array headers, a `[colors]` table, and `key = "basic"` or
 //! `key = 'literal'` string values (basic strings take `\"`, `\\`, `\n`, `\t`), or
 //! `true`/`false` for the on/off settings.
 //!
@@ -30,6 +30,7 @@ pub(crate) const SETTINGS: [(&str, &str); 20] = [
     ("display_brightness", "\"slider\""),
     ("keyboard_brightness", "\"slider\""),
     ("volume", "\"slider\""),
+    // Not "extras", which a row file of yours can have as its name.
     ("double_tap", "\"main\""),
     ("fn_hold", "\"stay\""),
     ("startup_animation", "\"on\""),
@@ -394,8 +395,56 @@ fn menu_button(name: &str, title: &str) -> ExtraConfig {
 pub const SAVER_ROW: &str = "screensaver";
 /// What `opens` calls the menu, unless a row has that name.
 pub const MENU_ROW: &str = "menu";
-/// What `opens` and `double_tap` call the row in `config.toml` itself.
+/// The row in `config.toml` itself, and what `opens` and `double_tap` called it up to 0.9.0.
 pub const MAIN_ROW: &str = "main";
+/// What they call it since, unless a row has that name.
+pub const EXTRAS_ROW: &str = "extras";
+/// What `opens` calls the bar's own rows, as `default_row` does, unless a row has that name.
+pub const CONTROLS_ROW: &str = "controls";
+pub const FUNCTION_ROW: &str = "function";
+/// Said of a name that this fnstrip doesn't know: the file may be from someone with a newer one.
+pub(crate) const MAYBE_NEWER: &str = "a typo or for a newer fnstrip";
+
+/// How `[[button]]` was written up to 0.9.0. It still works.
+const OLD_BUTTON: &str = "[[extras]]";
+const BUTTON: &str = "[[button]]";
+
+fn is_old_button(line: &str) -> bool {
+    strip_comment(line).trim() == OLD_BUTTON
+}
+
+/// Whether a button in `text`, a config or row file, starts with the older name.
+pub(crate) fn has_old_buttons(text: &str) -> bool {
+    text.lines().any(is_old_button)
+}
+
+/// `text` with the newer name for its buttons, and in its comments, but for one that's about both
+/// names. Nothing else changes.
+pub(crate) fn with_new_buttons(text: &str) -> String {
+    let lines = text.split_inclusive('\n').map(|line| {
+        let comment = line.trim_start().starts_with('#') && !line.contains(BUTTON);
+        if is_old_button(line) || comment {
+            line.replace(OLD_BUTTON, BUTTON)
+        } else {
+            line.to_owned()
+        }
+    });
+    lines.collect()
+}
+
+/// The rows by name, for a message: the one in `config.toml` by its newer name, if that's free.
+pub(crate) fn names_shown(rows: &[&str]) -> String {
+    let taken = rows.contains(&EXTRAS_ROW);
+    let shown = rows.iter().map(|&row| {
+        if row == MAIN_ROW && !taken {
+            EXTRAS_ROW
+        } else {
+            row
+        }
+    });
+    shown.collect::<Vec<_>>().join(", ")
+}
+
 /// What the menu calls it.
 const MAIN_TITLE: &str = "Extras";
 
@@ -654,19 +703,26 @@ impl Config {
                 });
             }
         }
+        if config.double_tap == EXTRAS_ROW
+            && !config.siblings(None).any(|row| row.name == EXTRAS_ROW)
+        {
+            MAIN_ROW.clone_into(&mut config.double_tap);
+        }
         let known = config.double_tap == MAIN_ROW
             || config
                 .siblings(None)
                 .any(|row| row.name == config.double_tap);
         if !known {
-            let rows: Vec<&str> = config.siblings(None).map(|row| row.name.as_str()).collect();
+            let rows: Vec<&str> = std::iter::once(MAIN_ROW)
+                .chain(config.siblings(None).map(|row| row.name.as_str()))
+                .collect();
             problems.push(FileProblem {
                 path: path.to_owned(),
                 message: format!(
                     "double_tap = \"{}\": no such row (there are: {}), so it shows the buttons in \
                      config.toml",
                     config.double_tap,
-                    [&[MAIN_ROW], &rows[..]].concat().join(", ")
+                    names_shown(&rows)
                 ),
             });
         }
@@ -715,8 +771,7 @@ impl Config {
             {
                 problem(
                     &file,
-                    "a row holds only [[extras]] buttons: settings and colours go in config.toml"
-                        .to_owned(),
+                    "a row holds only buttons: settings and colours go in config.toml".to_owned(),
                 );
             }
             let mut extras = row.extras;
@@ -800,14 +855,22 @@ impl Config {
                 targets.map(move |target| (file, target))
             })
             .filter(|(_, target)| {
-                !known.contains(target) && ![SAVER_ROW, MENU_ROW, self.menu_name()].contains(target)
+                let built_in = [
+                    SAVER_ROW,
+                    MENU_ROW,
+                    EXTRAS_ROW,
+                    CONTROLS_ROW,
+                    FUNCTION_ROW,
+                    self.menu_name(),
+                ];
+                !known.contains(target) && !built_in.contains(target)
             })
             .map(|(file, target)| FileProblem {
                 path: file.to_owned(),
                 message: format!(
                     "opens = \"{target}\": no such row (there are: {}), so that button does \
                      nothing",
-                    known.join(", ")
+                    names_shown(&known)
                 ),
             })
             .collect()
@@ -879,7 +942,7 @@ impl Config {
     /// The config in `text`, and its problems, each with its line number. Lenient, so a
     /// config written for a newer fnstrip, or with a typo, still mostly works: an unknown
     /// setting or section is skipped, a bad value leaves that setting at its default, and
-    /// a broken `[[extras]]` entry leaves out that one button.
+    /// a broken `[[button]]` entry leaves out that one button.
     #[must_use]
     pub fn parse(text: &str) -> (Self, Vec<ConfigError>) {
         let mut config = Self::default();
@@ -903,12 +966,12 @@ impl Config {
                 }
                 section = match content {
                     "[colors]" => Section::Colors,
-                    "[[extras]]" => Section::Extra(line, Box::default()),
+                    "[[extras]]" | "[[button]]" => Section::Extra(line, Box::default()),
                     _ => {
                         problems.push(ConfigError {
                             line,
                             message: format!(
-                                "unknown section `{content}` (known: [colors], [[extras]])"
+                                "unknown section `{content}`, {MAYBE_NEWER} (known: [colors], [[button]])"
                             ),
                         });
                         Section::Unknown
@@ -962,7 +1025,7 @@ impl Config {
         (config, problems)
     }
 
-    /// A setting above the first `[[extras]]` (the theme is applied after the whole file,
+    /// A setting above the first button (the theme is applied after the whole file,
     /// under any `[colors]`).
     fn set_top_level(
         &mut self,
@@ -1052,7 +1115,7 @@ impl Config {
                 }
                 *theme_name = Some(name);
             }
-            _ => return Err(format!("unknown setting `{key}`")),
+            _ => return Err(format!("unknown setting `{key}`, {MAYBE_NEWER}")),
         }
         Ok(())
     }
@@ -1061,16 +1124,16 @@ impl Config {
         let error = |message: String| ConfigError { line, message };
         if self.extras.len() == MAX_EXTRAS {
             return Err(error(format!(
-                "at most {MAX_EXTRAS} [[extras]] fit the bar; this one is left out"
+                "at most {MAX_EXTRAS} buttons fit the bar; this one is left out"
             )));
         }
         let icon_name = extra
             .icon
             .take()
-            .ok_or_else(|| error("this [[extras]] has no icon; left out".to_owned()))?;
+            .ok_or_else(|| error("this button has no icon; left out".to_owned()))?;
         let icon = ExtraIcon::from_name(&icon_name).ok_or_else(|| {
             error(format!(
-                "unknown icon `{icon_name}` (known: {}); this button is left out",
+                "unknown icon `{icon_name}`, {MAYBE_NEWER} (known: {}); this button is left out",
                 ExtraIcon::NAMES.join(", ")
             ))
         })?;
@@ -1277,7 +1340,7 @@ fn parse_duration(text: &str) -> Option<u64> {
 enum Section {
     Top,
     Colors,
-    /// An `[[extras]]` entry, from this line.
+    /// A `[[button]]` entry, from this line.
     Extra(usize, Box<PartialExtra>),
     /// A section this fnstrip doesn't know (reported once, its entries skipped).
     Unknown,
@@ -1455,12 +1518,12 @@ impl PartialExtra {
                 || matches!(key, "debug_gestures" | "title" | "menu") =>
             {
                 return Err(format!(
-                    "`{key}` belongs above the first [[extras]], not inside one"
+                    "`{key}` belongs above the first button, not inside one"
                 ));
             }
             _ => {
                 return Err(format!(
-                    "unknown key `{key}` in [[extras]] (known: icon, command, hold_command, \
+                    "unknown key `{key}` for a button, {MAYBE_NEWER} (known: icon, command, hold_command, \
                      double_tap_command, opens, status, interface, side, at_login; for custom buttons: {})",
                     CUSTOM_KEYS.join(", ")
                 ));
@@ -1618,6 +1681,80 @@ mod tests {
     }
 
     #[test]
+    fn a_button_is_extras_or_button_and_the_two_mix() {
+        let buttons =
+            "[[extras]]\nicon = \"cpu\"\n[[extras]]\nicon = \"mem\"\n[[extras]]\nicon = \"net\"\n";
+        let first = buttons.replacen("[[extras]]", "[[button]]", 1);
+        for text in [buttons.replace("extras", "button"), first] {
+            assert_eq!(clean(&text), clean(buttons), "{text}");
+        }
+        for wrong in ["[button]", "[[buttons]]", "[extras]"] {
+            assert_eq!(Config::parse(wrong).1.len(), 1, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn only_names_of_buttons_and_comments_get_the_newer_name() {
+        let old = "# first [[extras]]\r\n  [[extras]] # mine\r\nicon = \"cpu\"\ncommand = \"echo '[[extras]]'\"";
+        let new = with_new_buttons(old);
+        assert_eq!(
+            new,
+            "# first [[button]]\r\n  [[button]] # mine\r\nicon = \"cpu\"\ncommand = \"echo '[[extras]]'\""
+        );
+        assert!(has_old_buttons(old) && !has_old_buttons(&new));
+        assert_eq!(Config::parse(old), Config::parse(&new));
+        assert!(!has_old_buttons(DEFAULT_CONFIG));
+    }
+
+    #[test]
+    fn what_isnt_known_may_be_for_a_newer_fnstrip() {
+        for text in [
+            "[[knob]]",
+            "sparkle = \"on\"",
+            "[[button]]\nicon = \"mic\"\ncommand = \"x\"\nglow = \"red\"",
+            "[[button]]\nicon = \"kettle\"",
+        ] {
+            let told = Config::parse(text).1[0].to_string();
+            assert!(told.contains(MAYBE_NEWER), "{told}");
+        }
+    }
+
+    /// `main` and `extras` are the row in config.toml, unless a file has the newer name.
+    #[test]
+    fn the_bars_own_rows_have_names_that_a_file_can_take() {
+        let directory = std::env::temp_dir().join(format!("fnstrip-names-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(directory.join("rows")).unwrap();
+        let path = directory.join("config.toml");
+        let button = "[[button]]\nicon = \"cpu\"\n";
+        let opens = [
+            "main",
+            "extras",
+            "controls",
+            "function",
+            "menu",
+            "screensaver",
+        ]
+        .map(|name| format!("{button}opens = \"{name}\"\n"))
+        .concat();
+        let read = |double_tap: &str| {
+            fs::write(&path, format!("double_tap = \"{double_tap}\"\n{opens}")).unwrap();
+            let (config, problems) = Config::read_from(&path);
+            assert!(problems.is_empty(), "{problems:?}");
+            config
+        };
+        assert_eq!(read("extras"), read("main"));
+        assert_eq!(read("extras").double_tap_index(), 0);
+        fs::write(directory.join("rows/extras.toml"), button).unwrap();
+        assert_eq!(read("extras").double_tap_index(), 1);
+        assert_eq!(read("main").double_tap_index(), 0);
+        fs::write(&path, "double_tap = \"nope\"\n").unwrap();
+        let told = Config::read_from(&path).1[0].to_string();
+        assert!(told.contains("there are: main, extras)"), "{told}");
+        let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
     fn a_button_takes_a_command_for_each_kind_of_press() {
         let (config, problems) = Config::parse(
             "[[extras]]\nicon = \"mic\"\ncommand = \"a\"\nhold_command = \"b\"\ndouble_tap_command = \"c\"\n\
@@ -1641,14 +1778,14 @@ mod tests {
         assert!(!config.function_row_first);
     }
 
-    /// The whole `[[extras]]` examples in the default config's comments work as written.
+    /// The whole `[[button]]` examples in the default config's comments work as written.
     #[test]
     fn the_documented_examples_parse() {
         let mut examples = String::new();
         let mut inside = false;
         for line in DEFAULT_CONFIG.lines() {
             let example = line.strip_prefix("#   ").unwrap_or_default();
-            inside = !example.is_empty() && (inside || example == "[[extras]]");
+            inside = !example.is_empty() && (inside || example == "[[button]]");
             if inside {
                 examples.push_str(example);
                 examples.push('\n');
@@ -1863,7 +2000,7 @@ mod tests {
             "empty.toml: no buttons",
             "main.toml: a row can't be called",
             "settings.toml: a row holds only",
-            "config.toml: opens = \"nope\": no such row (there are: main, radio, agents, settings)",
+            "config.toml: opens = \"nope\": no such row (there are: extras, radio, agents, settings)",
             "20-radio.toml: there's already a row called `radio`",
         ] {
             assert!(
@@ -1984,7 +2121,7 @@ mod tests {
                 assert_eq!(extra.interface, interface);
             }
         }
-        assert_eq!(seen, 9);
+        assert_eq!(seen, 10);
     }
 
     /// The same promise, for what 0.7.0 added.
@@ -2059,7 +2196,7 @@ mod tests {
         let told: Vec<String> = problems.iter().map(ToString::to_string).collect();
         let told = told.join("\n");
         assert!(told.contains("\"slider\" or \"buttons\""), "{told}");
-        assert!(told.contains("above the first [[extras]]"), "{told}");
+        assert!(told.contains("above the first button"), "{told}");
     }
 
     /// The same promise, for what 0.8.1 added.
@@ -2088,6 +2225,20 @@ mod tests {
     }
 
     /// The same promise, for what 0.9.0 added.
+    #[test]
+    fn names_of_0_9_1_still_work() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/configs/v0.9.1/config.toml");
+        let (config, problems) = Config::read_from(&file);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(config.double_tap_index(), 0);
+        let opens: Vec<_> = config
+            .extras
+            .iter()
+            .map(|extra| extra.opens.as_deref())
+            .collect();
+        assert_eq!(opens, ["extras", "controls", "function", "main"].map(Some));
+    }
+
     #[test]
     fn settings_of_0_9_0_still_work() {
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/configs/v0.9.0/config.toml");

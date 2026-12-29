@@ -8,37 +8,37 @@
 #
 # Mistakes cost only their own line: each is logged with its line number to
 # `journalctl --user -u t1-touchbar.service` and skipped (a bad value keeps that setting's
-# default; a broken [[extras]] entry leaves out that button), and the rest applies.
+# default; a mistake in a button leaves out that button), and the rest applies.
 # Compatibility: settings are only ever added, so this file keeps working on newer fnstrip;
 # a renamed setting keeps its old name working, with a warning, for at least one release.
 #
 # default_row = "controls" (brightness, media, volume; F1-F12 while Fn is held), or
 #               "function" (Esc + F1-F12; the controls while Fn is held). Goes above the
-#               first [[extras]].
+#               first button.
 #
 # display_brightness = "slider" (default) or "buttons": the screen's brightness on the controls row, as a slider,
 #               or as the - and + buttons of T1Bridge's own bar, in the same place. Hold one to repeat.
-#               Goes above the first [[extras]].
+#               Goes above the first button.
 #
 # keyboard_brightness = "slider" (default) or "buttons": the same for the keyboard's light. Also above
-#               the first [[extras]].
+#               the first button.
 #
 # volume = "slider" (default) or "buttons": the same for the volume, and its buttons are mute (green while
-#               it's muted), - and +. Also above the first [[extras]].
+#               it's muted), - and +. Also above the first button.
 #
-# double_tap = "main" (default: this file's buttons) or the name of a row of yours, such as "music":
+# double_tap = "extras" (default: this file's buttons; "main" is the same) or the name of a row of yours, such as "music":
 #               what a quick double-tap of Fn shows (see "More rows" below). The menu, which a
-#               held double-tap shows, has all the others. Also above the first [[extras]].
+#               held double-tap shows, has all the others. Also above the first button.
 #
 # fn_hold = "stay" (default: hold Fn by itself for a second, and the F-keys stay when you let go, to press
 #               with one hand; tap Fn to go back to the row you were on) or "back": let go of Fn, and you're
 #               always back on that row. They don't stay if you used Fn with something: the bar, or a key,
 #               such as for Page Down. fnstrip asks your desktop whether there was any input (not which),
 #               so moving the pointer counts too. Tried on Hyprland; if yours can't say, only the bar
-#               counts. `fnstrip --check` tells. Also above the first [[extras]].
+#               counts. `fnstrip --check` tells. Also above the first button.
 #
 # startup_animation = "on" (default: a light show with the fnstrip logo when the renderer
-#               starts; a touch or Fn skips it) or "off". Also above the first [[extras]].
+#               starts; a touch or Fn skips it) or "off". Also above the first button.
 #
 # The About page (double-tap Fn and hold, then tap About; it also opens by itself when you save
 # a change here) shows the version and whether this file has a mistake or has changed,
@@ -47,7 +47,7 @@
 # needed; it's still accepted, and does nothing.
 #
 # temperature_unit = "c" (default) or "f": the temperature meter in °C or °F. Also above the
-#               first [[extras]].
+#               first button.
 #
 # locked_status = "auto" (default), "off", or a command: how fnstrip knows that the computer is
 #               locked. While it is, the bar shows a padlock, and only Esc and the sliders work,
@@ -63,18 +63,18 @@
 #                 locked_status = "pidof -q hyprlock"      (hyprlock, on an older Hyprland)
 #                 locked_status = "pidof -q i3lock"        (i3)
 #               "off" never locks the bar: then anyone at the computer can use your buttons.
-#               Also above the first [[extras]].
+#               Also above the first button.
 #
 # locked_clock = "%H:%M" (default): the locked bar's clock, in the format of the `date` command.
 #               "%-I:%M %p" is 2:05 PM, "%a %-d %b  %H:%M" has the date too; "off" shows none.
-#               Also above the first [[extras]].
+#               Also above the first button.
 #
 # The bar's screensaver. The easy way is on the bar: double-tap Fn and hold, tap About, then Screensaver,
 # to try them, choose one and its colours, and turn it on. The bar never writes to this file: it
 # keeps that choice in ~/.local/state/fnstrip/screensaver. Whichever changed last counts, the bar or
 # the screensaver and screensaver_colors settings here; `fnstrip --check` says which it is.
 # A button can open that page too:
-#               [[extras]]
+#               [[button]]
 #               icon = "custom"
 #               label = "Screensaver"
 #               opens = "screensaver"
@@ -86,17 +86,17 @@
 #               The first four can have a speed, from 0.1 to 8: "plasma:2" is twice as fast.
 #               "omarchy" shows the text of Omarchy's screensaver, yours if you changed it, under the
 #               same effects. It needs ttfx, which Omarchy has; without it, it's plasma.
-#               Also above the first [[extras]].
+#               Also above the first button.
 #
 # screensaver_colors = "auto" (default: each its own), "rainbow", "ocean", "sunset", "theme" (the
 #               bar's theme, with your own [colors]), or colours of your own with spaces between
 #               them, such as "#1a1b26 #7aa2f7 #bb9af7". For all but "omarchy". Also above the
-#               first [[extras]].
+#               first button.
 #
 # screensaver_effects = "auto" (default) or the only effects "omarchy" may show, with spaces between
 #               them, such as "rain:3 beams waves". `ttfx --help` lists them. A number, up to 8,
 #               makes one faster. "auto" is a choice of those that look good on the bar.
-#               Also above the first [[extras]].
+#               Also above the first button.
 #               To see what one costs in CPU, and how smoothly it runs, or compare some:
 #                 fnstrip --measure "plasma:2 ocean" "rain:3 beams"
 #               To try any of this without a restart, write it to a file, and delete the file to end it:
@@ -110,12 +110,12 @@
 #               while it runs and 1 while it doesn't, within half a second. It runs once a second,
 #               and four times a second meanwhile. For example (not tried yet):
 #                 screensaver_status = "xscreensaver-command -time | grep -q 'screen blanked'"
-#               Also above the first [[extras]].
+#               Also above the first button.
 #
 # dark_with_screen = "on" (default) or "off": the bar goes dark while the screen is off. If it's
 #               ever dark while the screen is on, "off" keeps it lit (and please report it).
 #               COMPATIBILITY.md, on fnstrip's GitHub page, says what this, locked_status and
-#               touch_activity do on which desktop. Also above the first [[extras]].
+#               touch_activity do on which desktop. Also above the first button.
 #
 # touch_activity = "auto" (default), "off", or a command: touching the bar counts as using the
 #               computer, so the screensaver, the lock and the screen turning off wait, and a dark
@@ -124,25 +124,25 @@
 #               a touch and may take half a second. For example (none of these tried yet):
 #                 touch_activity = "xset s reset"          (X11)
 #                 touch_activity = "busctl --user call org.freedesktop.ScreenSaver /ScreenSaver org.freedesktop.ScreenSaver SimulateUserActivity"   (KDE)
-#               "off": as if nobody touched it. Also above the first [[extras]].
+#               "off": as if nobody touched it. Also above the first button.
 #
 # bar_brightness = 100 (default): how bright the bar is, in percent, from 1 to 100. The Touch Bar has no
 #               brightness that fnstrip can set, so everything is drawn darker, which on its kind
 #               of panel (OLED) is less light and less wear. Below about 20 it's hard to read by day.
-#               Touch ID prompts keep their full brightness. Also above the first [[extras]].
+#               Touch ID prompts keep their full brightness. Also above the first button.
 #
 # dim_after = "60s" (default), another time such as "5m", or "off": without a key, the trackpad or the bar
 #               being used for so long, the bar dims. Any of them brings it back at once, and a touch on
 #               a dimmed bar presses its button as usual. It needs a desktop that says when there's no
 #               input: Hyprland does (fnstrip --check says whether yours does); without, it never dims.
-#               Also above the first [[extras]].
+#               Also above the first button.
 #
 # dim_brightness = 40 (default): what it dims to, in percent, on the same scale as bar_brightness. If it isn't
-#               below bar_brightness, the bar doesn't dim. Also above the first [[extras]].
+#               below bar_brightness, the bar doesn't dim. Also above the first button.
 #
 # theme = "default", "pastel", "mono" or "rainbow": the colours of the whole bar, meters
 #               and spectra included (mono is grey throughout, the camera too; pastel and
-#               rainbow give every button its own colour). Also above the first [[extras]].
+#               rainbow give every button its own colour). Also above the first button.
 #
 # [colors]: optional, overrides single colours of the theme, as "#rrggbb": background,
 #               plate, pressed, label, dim (muted or off icons), lit and lit_pressed (buttons
@@ -152,8 +152,9 @@
 #   [colors]
 #   lit = "#c0392b"
 #
-# [[extras]]: buttons of the extras row (double-tap Fn; it stays until you tap Fn),
+# [[button]]: a button of the extras row (double-tap Fn; it stays until you tap Fn),
 # up to 10.
+# Each button starts with its own [[button]] line. Up to fnstrip 0.9.0 that was [[extras]], which still means the same.
 #   icon    = camera | mic | vpn  (toggles, left after Esc, in this order; each has an on
 #             and an off look; lit, the camera shows its picture, the mic a spectrum and the
 #             vpn a traffic graph with its rates)
@@ -183,17 +184,25 @@
 #   interface = for vpn and net: the network interface to graph (vpn: default wg0;
 #             net: default every interface of a device that is up)
 #   side    = "left" (after Esc) or "right" (the right end): moves a button from its usual end
+#
+# Where buttons go: each is at one of the two ends of the row, and what's left over is the gap between them.
+#   Left, after Esc:  camera, mic and vpn
+#   Right end:        the meters (cpu, temp and so on) and custom buttons
+#   In each group they're in the order of this file: to reorder them, move their blocks up or down.
+#   To move one to the other end, give it a `side`. With the same side for all, there's no gap between them.
+#   All buttons have the same width, and there's no setting for the space.
+#
 # Commands run as you, with the t1-touchbar.service environment, and your desktop's if that started later.
 #
 # Examples (see contrib/t1-webcam for the camera's service and script; the VPN command is
 # yours to supply):
 #
-#   [[extras]]
+#   [[button]]
 #   icon = "camera"
 #   command = "webcam toggle"
 #   status = "systemctl --user --quiet is-active t1-webcam.service"
 #
-#   [[extras]]
+#   [[button]]
 #   icon = "vpn"
 #   command = "my-vpn-toggle"
 #   status = "test -e /sys/class/net/wg0"
@@ -243,7 +252,7 @@
 #
 # Free space on /:
 #
-#   [[extras]]
+#   [[button]]
 #   icon = "custom"
 #   source_command = "df -h --output=pcent,avail / | awk 'NR==2 {print \"used=\" $1; print \"free=\" $2}'"
 #   label = "Disk"
@@ -266,7 +275,7 @@
 #
 # and here:
 #
-#   [[extras]]
+#   [[button]]
 #   icon = "custom"
 #   source = "$XDG_RUNTIME_DIR/claude-status.json"
 #   label = "{model.display_name}"
@@ -279,11 +288,12 @@
 #   stale = "15m"
 #
 # More rows: each file in ~/.config/fnstrip/rows/ that ends in .toml is another row of
-# [[extras]] buttons, up to 10 in each. To choose one, double-tap Fn and hold: that shows a menu of
+# buttons, up to 10 in each, and each begins with [[button]] as here. To choose one, double-tap Fn and hold: that shows a menu of
 # them, with About at the right end. A single tap of Fn
 # leaves. Any name will do but main.toml, up to 10 rows; a number in front (02-radio.toml)
 # only sets the order. `opens = "radio"` on a button shows the row in that file, and
-# `opens = "main"` the one in this file. fnstrip notices files added, changed or removed, and
+# `opens = "extras"` the one in this file ("main" is the same). "controls" is the row with the brightness and the
+# volume, "function" is Esc and F1-F12, and "menu" the menu, unless a file of yours has that name. fnstrip notices files added, changed or removed, and
 # offers a Restart to apply them.
 # Subrows: a folder with a row's name holds rows of its own, up to 10. rows/agents/01-claude.toml goes
 # with rows/agents.toml (or 03-agents.toml), and opens = "agents/claude" shows it. Only buttons open
@@ -318,28 +328,28 @@
 
 default_row = "controls"
 
-[[extras]]
+[[button]]
 # Lit while the mic is live; struck through when muted.
 icon = "mic"
 command = "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"
 status = "! wpctl get-volume @DEFAULT_AUDIO_SOURCE@ | grep -q MUTED"
 
-[[extras]]
+[[button]]
 # Graphs: user (bottom) and system CPU time.
 icon = "cpu"
 
-[[extras]]
+[[button]]
 # Graphs: memory in use (bottom) and page cache.
 icon = "mem"
 
-[[extras]]
+[[button]]
 # Graphs: bytes read (bottom) and written per second, scaled to the recent peak.
 icon = "disk"
 
-[[extras]]
+[[button]]
 # Graphs: bytes received (bottom) and sent per second, scaled to the recent peak.
 icon = "net"
 
-[[extras]]
+[[button]]
 # Fills to the charge; green with a bolt while on power.
 icon = "battery"

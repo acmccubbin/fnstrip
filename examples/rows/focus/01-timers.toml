@@ -13,7 +13,7 @@
 
 title = "Timers"
 
-[[extras]]
+[[button]]
 icon = "custom"
 label = "{icon}\nTea"
 source_command = "sh ~/.config/fnstrip/rows/timer.sh tea 4"
@@ -24,17 +24,17 @@ status = "test -e $XDG_RUNTIME_DIR/fnstrip-timer-tea"
 warn = 80
 alert = 95
 
-[[extras]]
+[[button]]
 icon = "custom"
 label = "Reset\ntea"
 command = "sh ~/.config/fnstrip/rows/timer.sh tea 4 reset"
 
-[[extras]]
+[[button]]
 icon = "custom"
 label = "-5 min"
 command = "sh ~/.config/fnstrip/rows/timer.sh laundry 45 add -5"
 
-[[extras]]
+[[button]]
 icon = "custom"
 label = "{icon}\nWash"
 source_command = "sh ~/.config/fnstrip/rows/timer.sh laundry 45"
@@ -45,22 +45,22 @@ status = "test -e $XDG_RUNTIME_DIR/fnstrip-timer-laundry"
 warn = 80
 alert = 95
 
-[[extras]]
+[[button]]
 icon = "custom"
 label = "+5 min"
 command = "sh ~/.config/fnstrip/rows/timer.sh laundry 45 add 5"
 
-[[extras]]
+[[button]]
 icon = "custom"
 label = "Reset\nwash"
 command = "sh ~/.config/fnstrip/rows/timer.sh laundry 45 reset"
 
-[[extras]]
+[[button]]
 icon = "custom"
 label = "-5 min"
 command = "sh ~/.config/fnstrip/rows/timer.sh other 15 add -5"
 
-[[extras]]
+[[button]]
 icon = "custom"
 label = "{icon}\nTimer"
 source_command = "sh ~/.config/fnstrip/rows/timer.sh other 15"
@@ -71,12 +71,12 @@ status = "test -e $XDG_RUNTIME_DIR/fnstrip-timer-other"
 warn = 80
 alert = 95
 
-[[extras]]
+[[button]]
 icon = "custom"
 label = "+5 min"
 command = "sh ~/.config/fnstrip/rows/timer.sh other 15 add 5"
 
-[[extras]]
+[[button]]
 icon = "custom"
 label = "Reset\ntimer"
 command = "sh ~/.config/fnstrip/rows/timer.sh other 15 reset"

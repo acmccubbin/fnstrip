@@ -49,7 +49,7 @@ Unlock, and the padlock springs open and your row comes back.
 anything.
 
 **No padlock?** Then your buttons work for anyone while the screen is locked, as they did before 0.7. Give fnstrip a command that exits 0
-while the screen is locked and 1 while it isn't, in `~/.config/fnstrip/config.toml`, above the first `[[extras]]`:
+while the screen is locked and 1 while it isn't, in `~/.config/fnstrip/config.toml`, above the first `[[button]]`:
 
 ```toml
 locked_status = "pidof -q swaylock"
@@ -83,7 +83,7 @@ only black, as with most screensavers, is still on, and so is the bar.
 sleep 60; grep . /sys/class/drm/card*-*/status /sys/class/drm/card*-*/dpms
 ```
 
-**The bar is dark while the screen is on?** `dark_with_screen = "off"` in the config, above the first `[[extras]]`, keeps
+**The bar is dark while the screen is on?** `dark_with_screen = "off"` in the config, above the first `[[button]]`, keeps
 it lit; restart the bar as above. If that helps, please [report it](#tell-us-how-it-goes) with the output of that command. If it doesn't, see
 [The bar is dark](TROUBLESHOOTING.md#the-bar-is-dark).
 
@@ -115,7 +115,7 @@ We don't know of one for GNOME on Wayland or for Sway. If you do, please say.
 is needed for that.
 
 **Starting by itself** is what depends on your desktop, and it's off until you tap **Off** on that page (it then says **On**), or set `screensaver` in
-`~/.config/fnstrip/config.toml`, above the first `[[extras]]`. If the page says "can't tell when to start", see below.
+`~/.config/fnstrip/config.toml`, above the first `[[button]]`. If the page says "can't tell when to start", see below.
 
 The **Omarchy** button needs Omarchy's text (`~/.config/omarchy/branding/screensaver.txt`) and its effects program, `ttfx`. Without them the
 button isn't there, and `screensaver = "omarchy"` shows plasma.
@@ -161,7 +161,7 @@ is the same but one thing: the F-keys also stay after Fn held for a key.
 **What you should see.** After 60 seconds without a key, the trackpad or a touch, the bar dims to 40% within a second. Any of them brings it back at
 once. A Touch ID prompt isn't dimmed.
 
-**Don't want it?** `dim_after = "off"` in `config.toml`, above the first `[[extras]]`. A time such as `"5m"` waits longer, and `dim_brightness` is
+**Don't want it?** `dim_after = "off"` in `config.toml`, above the first `[[button]]`. A time such as `"5m"` waits longer, and `dim_brightness` is
 what it dims to, in percent.
 
 **How it knows.** From the same Wayland protocol as above (`ext-idle-notify-v1`), asked for as long as fnstrip runs. It hears that there was

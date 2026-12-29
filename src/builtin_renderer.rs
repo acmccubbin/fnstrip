@@ -113,6 +113,8 @@ const BUTTON_DOUBLE_TAP_GAP: Duration = Duration::from_millis(300);
 /// who counts to one gets to, at the least.
 const FN_STAY_HOLD: Duration = Duration::from_millis(800);
 /// How to add rows, which the menu links to while there are none.
+/// Where the About page's wordmark leads.
+const HOME_PAGE: &str = "https://www.mccubbin.info/fnstrip/";
 const ADD_ROWS_PAGE: &str = "https://www.mccubbin.info/fnstrip/#add-rows";
 /// The About page ignores touches for this long after it opens by itself (the config changed), as a
 /// finger may just be on its way to something else.
@@ -844,6 +846,15 @@ enum PendingRequest {
     TapKeys,
     CancelTouchId,
     HardwareAction(Option<DesktopAction>),
+}
+
+/// What a name in `opens` or `fnstrip --row` shows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Target {
+    /// A row of buttons, by its place.
+    Row(usize),
+    Controls,
+    Function,
 }
 
 /// A row and a button of it.
@@ -1662,7 +1673,7 @@ impl RendererSession {
         match button {
             AboutButton::Done => self.close_about(),
             // The page stays, for more of its tools.
-            AboutButton::Website => crate::browser::open(env!("CARGO_PKG_REPOSITORY")),
+            AboutButton::Website => crate::browser::open(HOME_PAGE),
             AboutButton::Restart => {
                 if let Some(page) = self.about.as_mut() {
                     "Restarting…".clone_into(&mut page.status);
@@ -2700,20 +2711,41 @@ impl RendererSession {
             return;
         };
         if let Some(target) = self.row_called(name) {
-            self.input.fn_taps.row = Some(target);
-            self.sync_row();
+            // A tap of Fn leaves the F-keys for the row they were opened from.
+            self.input.fn_taps.left = self.input.fn_taps.row;
+            self.show_target(target);
         } else if name == crate::config::SAVER_ROW {
             self.open_saver_page(false);
         }
     }
 
-    /// The row with this name, or the menu, unless a row has that name.
-    fn row_called(&self, name: &str) -> Option<usize> {
-        let named = self.rows.iter().position(|row| row.name == name);
-        named.or_else(|| {
-            let menu = self.input.fn_taps.menu;
-            menu.filter(|_| name == crate::config::MENU_ROW)
-        })
+    /// The row with this name, or one of the bar's own, unless a row has that name.
+    fn row_called(&self, name: &str) -> Option<Target> {
+        let row = |name: &str| self.rows.iter().position(|row| row.name == name);
+        if let Some(row) = row(name) {
+            return Some(Target::Row(row));
+        }
+        match name {
+            crate::config::MENU_ROW => self.input.fn_taps.menu.map(Target::Row),
+            crate::config::EXTRAS_ROW => row(crate::config::MAIN_ROW).map(Target::Row),
+            crate::config::CONTROLS_ROW => Some(Target::Controls),
+            crate::config::FUNCTION_ROW => Some(Target::Function),
+            _ => None,
+        }
+    }
+
+    /// Shows it until Fn is tapped. Of the controls and the F-keys, one is there anyway, and the
+    /// other shows as it does while Fn is held.
+    fn show_target(&mut self, target: Target) {
+        let function_first = self.stock.function_row_first();
+        let taps = &mut self.input.fn_taps;
+        (taps.row, taps.stays) = match target {
+            Target::Row(row) => (Some(row), false),
+            Target::Controls => (None, function_first),
+            Target::Function => (None, !function_first),
+        };
+        self.sync_row();
+        self.dirty = true;
     }
 
     /// `fnstrip --row`: shows this row, which stays as if Fn or a button had chosen it, or with
@@ -2726,7 +2758,10 @@ impl RendererSession {
             .map(|name| {
                 self.row_called(name).ok_or_else(|| {
                     let names: Vec<&str> = self.rows.iter().map(|row| row.name.as_str()).collect();
-                    format!("no row called `{name}` (there are: {})", names.join(", "))
+                    format!(
+                        "no row called `{name}` (there are: controls, function, {})",
+                        crate::config::names_shown(&names)
+                    )
                 })
             })
             .transpose()?;
@@ -2735,8 +2770,10 @@ impl RendererSession {
         self.input.cancel_touches();
         self.input.fn_taps.stays = false;
         self.input.fn_taps.forget_taps();
-        self.input.fn_taps.row = wanted;
-        self.sync_row();
+        self.input.fn_taps.row = None;
+        if let Some(target) = wanted {
+            self.show_target(target);
+        }
         self.dirty = true;
         Ok(())
     }
@@ -4967,7 +5004,10 @@ mod tests {
         // One that isn't there changes nothing, and says which are.
         session.show_row(Some("a")).unwrap();
         let problem = session.show_row(Some("nope")).unwrap_err();
-        assert!(problem.contains("main, menu, a, b, b/sub"), "{problem}");
+        assert!(
+            problem.contains("controls, function, extras, menu, a, b, b/sub"),
+            "{problem}"
+        );
         assert_eq!(shown(&session), Some(("a".to_owned(), true)));
         session.show_row(None).unwrap();
         assert_eq!(session.input.layer(), Layer::Controls);
@@ -4980,6 +5020,75 @@ mod tests {
         session.show_row(Some("a")).unwrap();
         assert_eq!(session.input.layer(), Layer::Extras);
         play(&mut session, &fn_tap(9_000));
+        assert_eq!(session.input.layer(), Layer::Controls);
+    }
+
+    /// Whichever of the two shows by itself (`default_row`).
+    #[test]
+    fn the_controls_and_the_f_keys_can_be_shown_by_name() {
+        for function_first in [false, true] {
+            let mut session = menu_session();
+            session.set_function_row_first(function_first);
+            let usual = session.input.layer();
+            let mut at = 1_000;
+            for (name, layer) in [
+                ("function", Layer::Function),
+                ("controls", Layer::Controls),
+                ("extras", Layer::Extras),
+                ("function", Layer::Function),
+                ("main", Layer::Extras),
+                ("controls", Layer::Controls),
+            ] {
+                session.show_row(Some(name)).unwrap();
+                assert_eq!(session.input.layer(), layer, "{name}");
+                // They stay, and a tap of Fn leaves them, for good.
+                at += 5_000;
+                play(&mut session, &[(at, false, None)]);
+                assert_eq!(session.input.layer(), layer, "{name}");
+                if layer != usual {
+                    play(
+                        &mut session,
+                        &[(at + 1_000, true, None), (at + 1_080, false, None)],
+                    );
+                }
+                assert_eq!(session.input.layer(), usual, "{name}");
+                session.show_row(Some(name)).unwrap();
+            }
+            session.show_row(None).unwrap();
+            assert_eq!(session.input.layer(), usual);
+        }
+    }
+
+    #[test]
+    fn a_button_can_open_the_f_keys_and_fn_goes_back_to_its_row() {
+        let mut session = menu_session();
+        let (config, problems) = Config::parse(
+            "[[button]]\nicon = \"cpu\"\nside = \"left\"\nopens = \"function\"\n\
+             [[button]]\nicon = \"mem\"\nside = \"left\"\nopens = \"controls\"\n",
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        let row = Extras::start("main", config.extras);
+        session.set_rows(&[("main".to_owned(), row)], false);
+        session.input.fn_taps.menu = None;
+        session.show_row(Some("extras")).unwrap();
+        let x = |session: &RendererSession, index| {
+            session.stock.extra_bounds(index).expect("a button").x + 40
+        };
+        let first = x(&session, 0);
+        play(
+            &mut session,
+            &[(1_000, false, Some(first)), (1_080, false, None)],
+        );
+        assert_eq!(session.input.layer(), Layer::Function);
+        play(&mut session, &[(3_000, true, None), (3_080, false, None)]);
+        assert_eq!(session.input.layer(), Layer::Extras, "back");
+        let second = x(&session, 1);
+        play(
+            &mut session,
+            &[(5_000, false, Some(second)), (5_080, false, None)],
+        );
+        assert_eq!(session.input.layer(), Layer::Controls);
+        play(&mut session, &[(7_000, true, None), (7_080, false, None)]);
         assert_eq!(session.input.layer(), Layer::Controls);
     }
 

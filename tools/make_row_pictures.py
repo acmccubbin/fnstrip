@@ -121,7 +121,7 @@ def label(button, values):
 def buttons(file):
     """The row's buttons for the page's bar: where each is, its name, and what a tap does."""
     subrow = file.parent != ROWS
-    return places_of(tomllib.loads(file.read_text())["extras"], subrow)
+    return places_of(tomllib.loads(file.read_text())["button"], subrow)
 
 
 def menu_buttons():
@@ -163,7 +163,7 @@ def draw(fnstrip, theme, files, wanted, temporary):
         copy = folder / "fnstrip/rows" / file.relative_to(ROWS)
         copy.parent.mkdir(parents=True, exist_ok=True)
         copy.write_text(text)
-    (folder / "fnstrip/config.toml").write_text(f'theme = "{theme}"\n[[extras]]\nicon = "cpu"\n')
+    (folder / "fnstrip/config.toml").write_text(f'theme = "{theme}"\n[[button]]\nicon = "cpu"\n')
     picture = folder / "all.png"
     result = subprocess.run([fnstrip, "--preview", "-o", picture], capture_output=True, text=True,
                             env={**os.environ, "XDG_CONFIG_HOME": temporary})

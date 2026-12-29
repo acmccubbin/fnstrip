@@ -11,6 +11,26 @@ notes here say so. New features come with new settings, which do nothing until y
 to turn them off. The tests
 load the configs of past releases, to keep it that way.
 
+## [0.9.1] - 2026-12-29
+
+Clearer names in the config, and help when a file and your fnstrip aren't the same age. Nothing changes on your bar, and your config keeps working as it is.
+
+### Added
+
+- **Names for the bar's own rows,** in `opens` and `fnstrip --row`: `controls` (brightness and volume), `function` (Esc and F1 to F12) and `extras` (your
+  buttons in `config.toml`), which also works in `double_tap`. `main`, the older name of the extras row, keeps working. A row file of yours with one of these names comes first.
+- **`[[button]]`** starts a button, in place of `[[extras]]`, as that's what it is: one button, and in a row file it isn't even in the extras row.
+  **You don't need to change anything:** `[[extras]]` is the older name, and keeps working. The default config, the examples and the docs have `[[button]]` now. fnstrip 0.9.0 and
+  older don't know it, and leave out such a button.
+- `fnstrip --new-config` writes `[[button]]` for `[[extras]]` in its copy, and `fnstrip --check` says if your files have the older name.
+- The instructions download the example rows that go with your version of fnstrip, not the newest ones.
+- A setting, section or icon that fnstrip doesn't know may be from a newer version: the message on the bar and in `--check` now says so, and `--check` says where to get it.
+- The comments in the default config, and the guide to the example rows, say where buttons go and what makes the gap between them.
+
+### Changed
+
+- A tap on the fnstrip logo on the About page opens the [project page](https://www.mccubbin.info/fnstrip/), not GitHub.
+
 ## [0.9.0] - 2026-12-29
 
 The bar dims when nobody's there, buttons do more than one thing, and commands find the desktop after a restart.
@@ -445,7 +465,8 @@ every 30 seconds. The `net` meter never counts the T1's own link to the Mac.
 - fnstrip carries a modified copy of T1Bridge's renderer, so T1Bridge fixes to it need merging
   by hand.
 
-[Unreleased]: https://github.com/acmccubbin/fnstrip/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/acmccubbin/fnstrip/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/acmccubbin/fnstrip/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/acmccubbin/fnstrip/compare/v0.8.2...v0.9.0
 [0.8.2]: https://github.com/acmccubbin/fnstrip/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/acmccubbin/fnstrip/compare/v0.8.0...v0.8.1

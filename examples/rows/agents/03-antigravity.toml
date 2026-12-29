@@ -6,7 +6,7 @@
 
 title = "Antigravity"
 
-[[extras]]
+[[button]]
 # The weekly limit. A tap opens the Agents panel.
 icon = "custom"
 side = "left"
@@ -19,7 +19,7 @@ warn = 75
 alert = 95
 command = "omarchy-shell shell toggle omarchy.agents"
 
-[[extras]]
+[[button]]
 # A tap opens the Agents panel, with more.
 icon = "custom"
 side = "left"
@@ -30,7 +30,7 @@ text1 = "{todayPrompts} prompts"
 text2 = "{todaySessions} sessions"
 command = "omarchy-shell shell toggle omarchy.agents"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 label = "In all"
@@ -40,13 +40,13 @@ text1 = "{totalPrompts} prompts"
 text2 = "{totalSessions} sessions"
 command = "omarchy-shell shell toggle omarchy.agents"
 
-[[extras]]
+[[button]]
 # To its window if it's open, or else a new one.
 icon = "custom"
 label = "Open"
 command = "systemd-run --user --collect omarchy-launch-or-focus Antigravity 'omarchy-agent --agent agy'"
 
-[[extras]]
+[[button]]
 # On from where you were last.
 icon = "custom"
 label = "Continue"

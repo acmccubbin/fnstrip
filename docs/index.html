@@ -120,12 +120,12 @@
     <p class="intro-text">Your config keeps working as it is, from version to version.</p>
     <p class="new-links"><a class="chip primary" href="story.html#versions">Every version</a> <a class="chip" href="https://github.com/acmccubbin/fnstrip/releases">All releases</a></p>
 
-    <h3 id="new-0.9.0">0.9.0: it dims when nobody's there</h3>
+    <h3 id="new-0.9.1">0.9.1: clearer names in the config</h3>
     <div class="cards">
-      <article><h3>It dims by itself</h3><p>After 60 seconds without input, the bar goes to 40%, and any key or touch brings it back at once. On Hyprland, or another desktop that says when there's no input. <code>dim_after = "off"</code> keeps it as it was, and <code>bar_brightness</code> sets how bright it is in use.</p></article>
-      <article><h3>Hold or double-tap a button</h3><p>Your own buttons can run another command when held or tapped twice: <code>hold_command</code> and <code>double_tap_command</code>.</p></article>
-      <article><h3>A row from a script or a key</h3><p><code>fnstrip --row music</code> shows that row until you tap Fn, and <code>fnstrip --row</code> leaves it.</p></article>
-      <article><h3>Fixed: buttons after a restart</h3><p>The bar can start before your desktop. Buttons that open a window then did nothing; now they find it.</p></article>
+      <article><h3>A button is a [[button]]</h3><p>That's how each one starts in a config file now. <code>[[extras]]</code>, the older name, keeps working: <a href="#button-name">there's nothing you need to change</a>.</p></article>
+      <article><h3>Names for every row</h3><p><code>controls</code>, <code>function</code> (F1&ndash;F12) and <code>extras</code>, for a button's <code>opens</code> and for <code>fnstrip --row</code>, beside the rows you make.</p></article>
+      <article><h3>Examples that fit your version</h3><p><a href="#start">The instructions</a> get the example rows that go with the fnstrip you have. And if a file is for a newer one, the bar says that it may be.</p></article>
+      <article><h3>New in 0.9.0: it dims by itself</h3><p>After 60 seconds without input, the bar goes to 40%, and any key or touch brings it back. On Hyprland, or another desktop that says when there's no input. <code>dim_after = "off"</code> keeps it as it was.</p></article>
     </div>
 
   </section>
@@ -210,16 +210,16 @@ fnstrip --measure all</code></pre>
     <details class="ref">
       <summary><h3>In the config, if you like</h3></summary>
       <p>The bar never writes to your config. What you choose on it is kept in <code>~/.local/state/fnstrip/screensaver</code>, and counts until you change <code>screensaver</code> or <code>screensaver_colors</code> in the config. Then those count.</p>
-      <div class="code-head"><span>~/.config/fnstrip/config.toml, above the first [[extras]]</span><span class="actions"><button class="chip copy-code" type="button">Copy</button></span></div>
+      <div class="code-head"><span>~/.config/fnstrip/config.toml, above the first [[button]]</span><span class="actions"><button class="chip copy-code" type="button">Copy</button></span></div>
       <pre class="code"><code>screensaver = "plasma:2"                          # twice as fast
 screensaver_colors = "#1a1b26 #7aa2f7 #bb9af7"    # colours of your own</code></pre>
       <p>On Omarchy, with its text and only the effects you name, at the speed you like:</p>
-      <div class="code-head"><span>~/.config/fnstrip/config.toml, above the first [[extras]]</span><span class="actions"><button class="chip copy-code" type="button">Copy</button></span></div>
+      <div class="code-head"><span>~/.config/fnstrip/config.toml, above the first [[button]]</span><span class="actions"><button class="chip copy-code" type="button">Copy</button></span></div>
       <pre class="code"><code>screensaver = "omarchy"
 screensaver_effects = "rain:3 beams waves"</code></pre>
       <p>And a button of your own that opens the page, in any row:</p>
       <div class="code-head"><span>a row's file, or config.toml</span><span class="actions"><button class="chip copy-code" type="button">Copy</button></span></div>
-      <pre class="code"><code>[[extras]]
+      <pre class="code"><code>[[button]]
 icon = "custom"
 label = "Screensaver"
 opens = "screensaver"</code></pre>
@@ -343,7 +343,7 @@ opens = "screensaver"</code></pre>
       <div>
         <div class="code-head"><span>~/.config/fnstrip/config.toml</span><span class="actions"><button class="chip try-it" type="button">&uarr; See it on the bar</button><button id="copy" class="chip primary" type="button">Copy</button></span></div>
         <pre class="code generated" id="config" aria-live="polite"></pre>
-        <p class="muted small">Put these lines at the top of your config, above the first <code>[[extras]]</code>, in place of any with the same names. fnstrip notices when you save, and offers a Restart.</p>
+        <p class="muted small">Put these lines at the top of your config, above the first <code>[[button]]</code>, in place of any with the same names. fnstrip notices when you save, and offers a Restart.</p>
       </div>
     </div>
   </section>
@@ -361,9 +361,9 @@ opens = "screensaver"</code></pre>
         <h3>Download fnstrip and run it</h3>
         <p>One file, for any x86_64 Linux, from the <a class="release-page" href="https://github.com/acmccubbin/fnstrip/releases/latest">latest release</a>. Download it, check it, and run it in a terminal:</p>
         <div class="code-head"><span>terminal</span><span class="actions"><button class="chip copy-code" type="button">Copy</button></span></div>
-        <pre class="code"><code>f=fnstrip-<span class="release-version">0.9.0</span>-x86_64-linux
-curl -LO https://github.com/acmccubbin/fnstrip/releases/download/v<span class="release-version">0.9.0</span>/$f
-curl -LO https://github.com/acmccubbin/fnstrip/releases/download/v<span class="release-version">0.9.0</span>/$f.sha256
+        <pre class="code"><code>f=fnstrip-<span class="release-version">0.9.1</span>-x86_64-linux
+curl -LO https://github.com/acmccubbin/fnstrip/releases/download/v<span class="release-version">0.9.1</span>/$f
+curl -LO https://github.com/acmccubbin/fnstrip/releases/download/v<span class="release-version">0.9.1</span>/$f.sha256
 sha256sum -c $f.sha256 &amp;&amp; chmod +x $f &amp;&amp; ./$f</code></pre>
         <p>The first time you run it by hand, fnstrip doesn't draw anything. It checks your setup and lists what works and what's missing, with full paths. Then it asks, one thing at a time, whether to:</p>
         <ul class="ticks">
@@ -381,15 +381,17 @@ sha256sum -c $f.sha256 &amp;&amp; chmod +x $f &amp;&amp; ./$f</code></pre>
         <pre class="code"><code># Keep a copy of your config
 cp -a ~/.config/fnstrip ~/fnstrip-backup
 
-# Get the examples, without replacing any file of yours
-curl -L https://github.com/acmccubbin/fnstrip/archive/refs/heads/main.tar.gz | tar xz
+# Get the examples for your version, without replacing any file of yours
+V=$(~/.local/bin/fnstrip --version | awk 'NR==1{print $2}')
+curl -fL https://github.com/acmccubbin/fnstrip/archive/refs/tags/v$V.tar.gz | tar xz
 mkdir -p ~/.config/fnstrip/rows
-cp -rn fnstrip-main/examples/rows/. ~/.config/fnstrip/rows/</code></pre>
+cp -rn fnstrip-$V/examples/rows/. ~/.config/fnstrip/rows/</code></pre>
+        <p class="muted small">Took a single file from GitHub instead, or got one from someone? If the bar says <code>unknown section [[button]]</code>, your fnstrip is older than the file: <a href="#button-name">what to do</a>.</p>
         <ul class="ticks">
           <li><b>Restart.</b> fnstrip notices the new files, and its About page opens on the bar. Tap <b>Restart</b> there.</li>
           <li><b>Look around.</b> Double-tap <kbd>fn</kbd> and hold for the menu, and tap a row.</li>
           <li><b>Tweak it live.</b> Open a file in <code>~/.config/fnstrip/rows/</code> in any editor: it says what its lines do. Change something, save, tap Restart, look. Repeat.</li>
-          <li><b>Make it your own.</b> Copy the <code>[[extras]]</code> blocks you like into a file of yours, such as <code>01-mine.toml</code>, and delete the files you don't need. The menu follows.</li>
+          <li><b>Make it your own.</b> Copy the <code>[[button]]</code> blocks you like into a file of yours, such as <code>01-mine.toml</code>, and delete the files you don't need. The menu follows.</li>
           <li><b>Something looks empty?</b> <code>fnstrip --check</code> says which button, and why. Often it's a program you don't have.</li>
         </ul>
         <p class="muted">These rows run commands as you, and some look things up on the internet while they show, such as the weather. Had enough? <code>rm -r ~/.config/fnstrip &amp;&amp; mv ~/fnstrip-backup ~/.config/fnstrip</code> puts everything back.</p>
@@ -474,16 +476,16 @@ systemctl --user restart t1-touchbar.service</code></pre>
       <tr><td><code>temperature_unit</code></td><td><code>"c"</code>, <code>"f"</code></td><td>The temperature meter in °C (the default) or °F.</td></tr>
       <tr><td><code>theme</code></td><td><code>"default"</code>, <code>"pastel"</code>, <code>"mono"</code>, <code>"rainbow"</code></td><td>The colours of the whole bar, meters included.</td></tr>
       <tr><td><code>[colors]</code></td><td><code>background</code>, <code>plate</code>, <code>pressed</code>, <code>label</code>, <code>dim</code>, <code>lit</code>, <code>lit_pressed</code>, <code>fill</code>, <code>muted</code> = <code>"#rrggbb"</code></td><td>Changes single colours of the theme.</td></tr>
-      <tr><td><code>[[extras]]</code></td><td>up to 10</td><td>One button of the extras row, with the keys below.</td></tr>
+      <tr><td><code>[[button]]</code></td><td>up to 10</td><td>One button of the extras row, with the keys below. Each button starts with this line. Up to 0.9.0 it was <code>[[extras]]</code>, which still means the same.</td></tr>
       <tr><td>&emsp;<code>icon</code></td><td>toggles: <code>camera</code>, <code>mic</code>, <code>vpn</code>; meters: <code>cpu</code>, <code>mem</code>, <code>disk</code>, <code>net</code>, <code>battery</code>, <code>temp</code>, <code>fan</code>; your own values: <code>custom</code></td><td>Toggles fill in from the left after Esc, meters and custom buttons from the right end.</td></tr>
       <tr><td>&emsp;<code>command</code></td><td>a shell command</td><td>Runs with <code>sh -c</code> when tapped. Optional for meters and custom buttons, but they're buttons too: <code>command = "xterm -e btop"</code> on <code>cpu</code> opens btop (with your terminal in xterm's place).</td></tr>
       <tr><td>&emsp;<code>hold_command</code></td><td>a shell command</td><td>Runs instead when you hold the button for half a second.</td></tr>
       <tr><td>&emsp;<code>double_tap_command</code></td><td>a shell command</td><td>Runs instead on two quick taps. One tap on this button then waits 0.3 seconds, to see if another comes.</td></tr>
-      <tr><td>&emsp;<code>opens</code></td><td>e.g. <code>"radio"</code></td><td>Shows that <a href="#add-rows">row</a> when tapped, instead of running a command. <code>"screensaver"</code> is the <a href="#screensaver">Screensaver page</a>.</td></tr>
+      <tr><td>&emsp;<code>opens</code></td><td>e.g. <code>"radio"</code></td><td>Shows that <a href="#add-rows">row</a> when tapped, instead of running a command. <code>"screensaver"</code> is the <a href="#screensaver">Screensaver page</a>, and <code>"extras"</code>, <code>"controls"</code>, <code>"function"</code> (F1&ndash;F12) and <code>"menu"</code> are the bar's own rows.</td></tr>
       <tr><td>&emsp;<code>status</code></td><td>a shell command</td><td>Lights the button while it exits 0. Checked every second while the row shows, and after a tap.</td></tr>
       <tr><td>&emsp;<code>at_login</code></td><td>a shell command</td><td>Runs once after each login, such as one that turns the mic on. Not when fnstrip restarts.</td></tr>
       <tr><td>&emsp;<code>interface</code></td><td>e.g. <code>"wg0"</code></td><td>For <code>vpn</code> and <code>net</code>: which network interface to graph.</td></tr>
-      <tr><td>&emsp;<code>side</code></td><td><code>"left"</code>, <code>"right"</code></td><td>Moves a button to the other end of the row.</td></tr>
+      <tr><td>&emsp;<code>side</code></td><td><code>"left"</code>, <code>"right"</code></td><td>Moves a button to the other end of the row. Camera, mic and vpn are at the left, and all others at the right, each group in the order of the file. What's left between them is the gap.</td></tr>
     </table></div>
     </details>
 
@@ -517,7 +519,7 @@ systemctl --user restart t1-touchbar.service</code></pre>
       <tr><td><code>stale</code></td><td>A file older than this, such as <code>"15m"</code>, shows in grey.</td></tr>
     </table></div>
     <p class="muted">In the label, bars and text, <code>{name}</code> is a value (<code>{outer.inner}</code> inside JSON), <code>{name|round}</code> rounds it, and <code>{name|left}</code> is the time left until it (<code>3h 5m</code>). For example, Claude Code's usage limits (it gives them on its subscription plans):</p>
-    <pre class="code"><code>[[extras]]
+    <pre class="code"><code>[[button]]
 icon = "custom"
 source = "$XDG_RUNTIME_DIR/claude-status.json"
 label = "{model.display_name}"
@@ -643,6 +645,10 @@ stale = "15m"</code></pre>
         <p>The keys, sliders and meters don't depend on it. Your own buttons are shell commands, so they adapt: see <a href="#docs">fitting the commands to your setup</a> for PulseAudio, mako, dunst and SwayNC versions, and <a href="#docs">any VPN</a> for WireGuard, NetworkManager and Tailscale.</p></details>
       <details><summary>Can I add my own buttons and rows?</summary>
         <p>Yes, with config files only. A button can run any command and show values from any script, and a file in <code>~/.config/fnstrip/rows/</code> is a whole new row. See the <a href="#examples">rows to start from</a>, and <a href="#add-rows">how rows work</a>.</p></details>
+      <details id="button-name"><summary>What's <code>[[extras]]</code>, and why does the bar say "unknown section <code>[[button]]</code>"?</summary>
+        <p>They're the same thing. Up to fnstrip 0.9.0, each button in a config file started with <code>[[extras]]</code>; since then it's <code>[[button]]</code>, because that's what it is: one button, and in a row file it isn't even in the extras row.</p>
+        <p><b>Your files have <code>[[extras]]</code>?</b> They keep working, and there's no plan to change that. Use <code>[[button]]</code> for new ones. To change over, <code>fnstrip --new-config</code> writes a copy of your config with the newer name.</p>
+        <p><b>"unknown section <code>[[button]]</code>"?</b> The file is newer than your fnstrip, which leaves out those buttons. <a href="#start">Update fnstrip</a>, or write <code>[[extras]]</code> in place of <code>[[button]]</code> in that file.</p></details>
       <details><summary>Can I add my own icons?</summary>
         <p>Yes, on custom buttons: <code>image</code> takes an emoji, or a PNG picture of yours. See <a href="#docs">custom buttons</a>.</p></details>
       <details><summary>Will it hurt my battery?</summary>

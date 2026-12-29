@@ -3,7 +3,7 @@
 
 title = "Hours"
 
-[[extras]]
+[[button]]
 # Every other hour. For each hour, count 1, 2, 3 and so on, up to hour23.
 icon = "custom"
 side = "left"
@@ -14,7 +14,7 @@ text1 = "{hour1.time}"
 text2 = "{hour1.temperature} {hour1.rain}"
 command = "sh ~/.config/fnstrip/rows/weather.sh open"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 image = "{hour3.icon}"
@@ -24,7 +24,7 @@ text1 = "{hour3.time}"
 text2 = "{hour3.temperature} {hour3.rain}"
 command = "sh ~/.config/fnstrip/rows/weather.sh open"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 image = "{hour5.icon}"
@@ -34,7 +34,7 @@ text1 = "{hour5.time}"
 text2 = "{hour5.temperature} {hour5.rain}"
 command = "sh ~/.config/fnstrip/rows/weather.sh open"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 image = "{hour7.icon}"
@@ -44,7 +44,7 @@ text1 = "{hour7.time}"
 text2 = "{hour7.temperature} {hour7.rain}"
 command = "sh ~/.config/fnstrip/rows/weather.sh open"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 image = "{hour9.icon}"
@@ -54,7 +54,7 @@ text1 = "{hour9.time}"
 text2 = "{hour9.temperature} {hour9.rain}"
 command = "sh ~/.config/fnstrip/rows/weather.sh open"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 image = "{hour11.icon}"
@@ -64,7 +64,7 @@ text1 = "{hour11.time}"
 text2 = "{hour11.temperature} {hour11.rain}"
 command = "sh ~/.config/fnstrip/rows/weather.sh open"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 image = "{hour13.icon}"
@@ -74,7 +74,7 @@ text1 = "{hour13.time}"
 text2 = "{hour13.temperature} {hour13.rain}"
 command = "sh ~/.config/fnstrip/rows/weather.sh open"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 image = "{hour15.icon}"
@@ -84,7 +84,7 @@ text1 = "{hour15.time}"
 text2 = "{hour15.temperature} {hour15.rain}"
 command = "sh ~/.config/fnstrip/rows/weather.sh open"
 
-[[extras]]
+[[button]]
 icon = "custom"
 source_command = "sh ~/.config/fnstrip/rows/weather.sh"
 every = "5s"
@@ -93,7 +93,7 @@ text1 = "{wind}"
 text2 = "to {gusts}"
 command = "sh ~/.config/fnstrip/rows/weather.sh open"
 
-[[extras]]
+[[button]]
 # When the sun comes up and goes down, today.
 icon = "custom"
 source_command = "sh ~/.config/fnstrip/rows/weather.sh"

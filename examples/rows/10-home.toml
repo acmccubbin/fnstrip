@@ -38,7 +38,7 @@
 
 title = "Home"
 
-[[extras]]
+[[button]]
 # A light: green while it's on, with a bar for how bright it is. A tap turns it on or off.
 icon = "custom"
 side = "left"
@@ -50,7 +50,7 @@ text2 = "{state}"
 status = "sh ~/.config/fnstrip/rows/home.sh is light.living_room"
 command = "sh ~/.config/fnstrip/rows/home.sh toggle light.living_room"
 
-[[extras]]
+[[button]]
 # A switch or a smart plug works the same way, and so does a fan.
 icon = "custom"
 side = "left"
@@ -61,34 +61,34 @@ text1 = "{state}"
 status = "sh ~/.config/fnstrip/rows/home.sh is switch.coffee_machine"
 command = "sh ~/.config/fnstrip/rows/home.sh toggle switch.coffee_machine"
 
-[[extras]]
+[[button]]
 # A light, brighter and darker.
 icon = "custom"
 side = "left"
 label = "Brighter"
 command = "sh ~/.config/fnstrip/rows/home.sh dim light.living_room +20"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 label = "Darker"
 command = "sh ~/.config/fnstrip/rows/home.sh dim light.living_room -20"
 
-[[extras]]
+[[button]]
 # A scene that you made in Home Assistant. A script (script.good_night) works too.
 icon = "custom"
 side = "left"
 label = "Movie"
 command = "sh ~/.config/fnstrip/rows/home.sh on scene.movie"
 
-[[extras]]
+[[button]]
 # Every light in the house.
 icon = "custom"
 side = "left"
 label = "All off"
 command = "sh ~/.config/fnstrip/rows/home.sh off all"
 
-[[extras]]
+[[button]]
 # The temperature now, and what the heating is set to. A tap makes it half a degree warmer.
 icon = "custom"
 label = "Heating"
@@ -98,7 +98,7 @@ text1 = "{now}°"
 text2 = "set {set}°"
 command = "sh ~/.config/fnstrip/rows/home.sh warmer climate.living_room 0.5"
 
-[[extras]]
+[[button]]
 # Any sensor: temperature, humidity, power, a washing machine. A tap opens Home Assistant.
 icon = "custom"
 label = "Outside"
@@ -107,7 +107,7 @@ every = "1m"
 text1 = "{state} {unit}"
 command = "sh ~/.config/fnstrip/rows/home.sh open"
 
-[[extras]]
+[[button]]
 # Green while it's locked. A tap locks it, and never unlocks it: a stray touch shouldn't open your door.
 icon = "custom"
 label = "Front\ndoor"
@@ -125,7 +125,7 @@ command = "sh ~/.config/fnstrip/rows/home.sh call lock/lock '{\"entity_id\": \"l
 # Rooms:  a group you make in Home Assistant (Settings, Devices & services, Helpers) is one name for
 #         several lights, such as light.upstairs. Or use a whole area, by its ID:
 #
-# [[extras]]
+# [[button]]
 # icon = "custom"
 # side = "left"
 # label = "Kitchen\noff"
@@ -133,7 +133,7 @@ command = "sh ~/.config/fnstrip/rows/home.sh call lock/lock '{\"entity_id\": \"l
 #
 # A light at one brightness:
 #
-# [[extras]]
+# [[button]]
 # icon = "custom"
 # side = "left"
 # label = "Reading"
@@ -141,7 +141,7 @@ command = "sh ~/.config/fnstrip/rows/home.sh call lock/lock '{\"entity_id\": \"l
 #
 # Blinds, or a garage door. Think before you put a door on a button that's easy to touch:
 #
-# [[extras]]
+# [[button]]
 # icon = "custom"
 # side = "left"
 # label = "Blinds"

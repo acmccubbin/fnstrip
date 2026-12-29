@@ -9,27 +9,27 @@
 
 title = "Screenshots"
 
-[[extras]]
+[[button]]
 # Drag out a part of the screen; Esc takes none.
 icon = "custom"
 side = "left"
 label = "Area"
 command = "sh ~/.config/fnstrip/rows/shot.sh area"
 
-[[extras]]
+[[button]]
 # The window in use, on Hyprland or Sway.
 icon = "custom"
 side = "left"
 label = "Window"
 command = "sh ~/.config/fnstrip/rows/shot.sh window"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 label = "Whole\nscreen"
 command = "sh ~/.config/fnstrip/rows/shot.sh screen"
 
-[[extras]]
+[[button]]
 # Where those three go. A tap changes it: Folder, then Clipboard (to paste with Ctrl+V), then Both.
 # It stays that way until you change it again.
 icon = "custom"
@@ -39,20 +39,20 @@ source_command = "sh ~/.config/fnstrip/rows/shot.sh to"
 text1 = "{to}"
 command = "sh ~/.config/fnstrip/rows/shot.sh next"
 
-[[extras]]
+[[button]]
 # The text in an area, copied. Needs tesseract and its data for your language: for others than
 # English, such as French and Greek, write tesseract - - -l eng+fra+ell
 icon = "custom"
 label = "Copy\ntext"
 command = 'a=$(slurp) && grim -g "$a" - | tesseract - - 2>/dev/null | wl-copy'
 
-[[extras]]
+[[button]]
 # The colour under the pointer, copied as #rrggbb. Needs hyprpicker.
 icon = "custom"
 label = "Pick\ncolour"
 command = "hyprpicker --autocopy"
 
-[[extras]]
+[[button]]
 # Lit while it records; another tap ends it. This is Omarchy's own recorder: drag out an area, or
 # click a window. The video goes to your Videos folder. For its sound too, put
 # --with-desktop-audio at the end, and for your voice --with-microphone-audio.
@@ -65,13 +65,13 @@ status = "omarchy-capture-screenrecording --status"
 # command = 'systemctl --user kill --signal=INT fnstrip-record 2>/dev/null || { d=$(xdg-user-dir VIDEOS 2>/dev/null || echo ~/Videos); mkdir -p "$d"; systemd-run --user --collect --unit=fnstrip-record wf-recorder -f "$d/$(date +%F-%H%M%S).mp4"; }'
 # status = "systemctl --user --quiet is-active fnstrip-record"
 
-[[extras]]
+[[button]]
 # The folders with your pictures, and with your recordings.
 icon = "custom"
 label = "Open\npictures"
 command = "sh ~/.config/fnstrip/rows/shot.sh open pictures"
 
-[[extras]]
+[[button]]
 icon = "custom"
 label = "Open\nvideos"
 command = "sh ~/.config/fnstrip/rows/shot.sh open videos"
@@ -80,7 +80,7 @@ command = "sh ~/.config/fnstrip/rows/shot.sh open videos"
 #
 # There's room for one more. Omarchy's own screenshot, to draw on it before you save or copy it:
 #
-# [[extras]]
+# [[button]]
 # icon = "custom"
 # side = "left"
 # label = "Draw\non it"
@@ -88,7 +88,7 @@ command = "sh ~/.config/fnstrip/rows/shot.sh open videos"
 #
 # A QR code on the screen, read and copied (Omarchy):
 #
-# [[extras]]
+# [[button]]
 # icon = "custom"
 # label = "Read\nQR"
 # command = "omarchy-capture-qr"

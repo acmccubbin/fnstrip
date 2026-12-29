@@ -44,17 +44,21 @@ To look around, copy them all, and delete what you don't need afterwards:
 # Keep a copy of your config
 cp -a ~/.config/fnstrip ~/fnstrip-backup
 
-# Get the examples, without replacing any file of yours
-curl -L https://github.com/acmccubbin/fnstrip/archive/refs/heads/main.tar.gz | tar xz
+# Get the examples for your version, without replacing any file of yours
+V=$(~/.local/bin/fnstrip --version | awk 'NR==1{print $2}')
+curl -fL https://github.com/acmccubbin/fnstrip/archive/refs/tags/v$V.tar.gz | tar xz
 mkdir -p ~/.config/fnstrip/rows
-cp -rn fnstrip-main/examples/rows/. ~/.config/fnstrip/rows/
+cp -rn fnstrip-$V/examples/rows/. ~/.config/fnstrip/rows/
 ```
+
+Took a single file from GitHub instead, or got one from someone? If the bar says `unknown section [[button]]`, your fnstrip is older than the file:
+[why, and what to do](../../TROUBLESHOOTING.md#unknown-section-button). (Built fnstrip from source? The examples are in its folder.)
 
 1. **Restart.** fnstrip notices the new files, and its About page opens on the bar. Tap **Restart** there.
 2. **Look around.** Double-tap Fn and hold for the menu, and tap a row.
 3. **Tweak it live.** Open a file in `~/.config/fnstrip/rows/` in any editor: it says what its lines do.
    Change something, save, tap Restart, look. Repeat.
-4. **Make it your own.** Copy the `[[extras]]` blocks you like into a file of yours, such as
+4. **Make it your own.** Copy the `[[button]]` blocks you like into a file of yours, such as
    `01-mine.toml`, and delete the files you don't need. The menu follows.
 
 If something looks empty, `fnstrip --check` says which button, and why: often it's a program you don't
@@ -64,7 +68,7 @@ the weather. To put everything back: `rm -r ~/.config/fnstrip && mv ~/fnstrip-ba
 Or only some, with the scripts and folders they need, from the folder you got them in:
 
 ```sh
-cp -rn fnstrip-main/examples/rows/{02-music.toml,music,music.sh,radio.sh} ~/.config/fnstrip/rows/
+cp -rn fnstrip-$V/examples/rows/{02-music.toml,music,music.sh,radio.sh} ~/.config/fnstrip/rows/
 ```
 
 **The menu:** double-tap Fn **and hold** for a moment. It has a button for each row, and **About** at
@@ -81,8 +85,8 @@ the menu. One press of Fn leaves any row.
 **Remove one** by deleting its file (or renaming it so it doesn't end in `.toml`), **change
 one** by editing it: fnstrip notices those too.
 
-**Names:** anything that ends in `.toml`, except `main.toml` (`main` means the row in
-`config.toml`) and names that start with a dot. Rows show in name order, so the numbers set the
+**Names:** anything that ends in `.toml`, except `main.toml` (`main` is an older name for the
+extras row, the one in `config.toml`) and names that start with a dot. Rows show in name order, so the numbers set the
 order: rename `04-focus.toml` to `01-focus.toml` to put it first. Keep the 0 in front: `10-` sorts
 before `2-`. A menu calls a row by its `title = "Focus"`, or else by its file's name.
 
@@ -99,7 +103,13 @@ rows/agents/01-claude.toml   the row it shows
 - They aren't in the menu: only buttons open them.
 - The folder's name has no number, so you can renumber the row without touching the folder.
 - A subrow also works as a row, and the other way round: move the file, and change what opens it.
-- There are no subrows of subrows. A folder called `main` goes with the row in `config.toml`.
+- There are no subrows of subrows. A folder called `main` goes with the extras row, in `config.toml`.
+
+**Where buttons go:** each button is at one of the two ends of the row, and the gap is what's left
+between them. Camera, mic and vpn go to the left, after Esc; meters and custom buttons go to the right
+end. `side = "left"` or `side = "right"` in a button moves it to the other end. In `03-agents.toml`,
+three buttons have `side = "left"`, and two are at the right without it. At each end they're in
+the order of the file.
 
 **Limits:** 10 buttons in a row, 10 rows, and 10 subrows in each folder. Every button has
 the same size. More than 10 rows? Group some.
@@ -125,18 +135,18 @@ A script a row needs can sit in the same folder: fnstrip only takes the `.toml` 
 
 ## Make your own
 
-A row is a file of up to 10 `[[extras]]` buttons, the same as in `config.toml`:
+A row is a file of up to 10 `[[button]]` buttons, the same as in `config.toml`:
 
 ```toml
 title = "Mine"
 
-[[extras]]
+[[button]]
 # A command, and a label.
 icon = "custom"
 label = "Lock"
 command = "loginctl lock-session"
 
-[[extras]]
+[[button]]
 # Values from any program that prints name=value lines, or JSON.
 icon = "custom"
 source_command = "my-script"
@@ -145,7 +155,7 @@ label = "Builds"
 text1 = "{passed} passed"
 text2 = "{failed} failed"
 
-[[extras]]
+[[button]]
 # Shows the row in radio.toml.
 icon = "custom"
 label = "Radio"

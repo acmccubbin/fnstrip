@@ -9,61 +9,61 @@
 
 title = "Faces"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 image = "😀"
 command = "sh ~/.config/fnstrip/rows/emoji.sh 😀"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 image = "😂"
 command = "sh ~/.config/fnstrip/rows/emoji.sh 😂"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 image = "😊"
 command = "sh ~/.config/fnstrip/rows/emoji.sh 😊"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 image = "😍"
 command = "sh ~/.config/fnstrip/rows/emoji.sh 😍"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 image = "😉"
 command = "sh ~/.config/fnstrip/rows/emoji.sh 😉"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 image = "😎"
 command = "sh ~/.config/fnstrip/rows/emoji.sh 😎"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 image = "🤔"
 command = "sh ~/.config/fnstrip/rows/emoji.sh 🤔"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 image = "😅"
 command = "sh ~/.config/fnstrip/rows/emoji.sh 😅"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 image = "😢"
 command = "sh ~/.config/fnstrip/rows/emoji.sh 😢"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 image = "😡"

@@ -4,7 +4,7 @@
 
 title = "Focus"
 
-[[extras]]
+[[button]]
 # Do not disturb. This is for Omarchy; 01-meetings.toml has the lines for
 # other desktops.
 icon = "custom"
@@ -13,7 +13,7 @@ label = "Do not\ndisturb"
 command = "omarchy-toggle-notification-silencing"
 status = "test $(omarchy-shell notifications isDnd) = on"
 
-[[extras]]
+[[button]]
 # Keeps the screen on and unlocked. This is Omarchy's Stay Awake (the cup in its bar), which
 # lasts until you turn it off. 01-meetings.toml has the lines for other desktops.
 icon = "custom"
@@ -22,7 +22,7 @@ label = "Keep\nawake"
 command = "omarchy-toggle-idle"
 status = "test -e ~/.local/state/omarchy/indicators/stay-awake"
 
-[[extras]]
+[[button]]
 # A tap starts it, pauses it and goes on again; it's lit while it runs. A notification says when
 # it is over. For another length, change it here twice, and in the Reset button.
 icon = "custom"
@@ -35,7 +35,7 @@ status = "test -e $XDG_RUNTIME_DIR/fnstrip-timer-focus"
 warn = 80
 alert = 95
 
-[[extras]]
+[[button]]
 # A short break, and a long one.
 icon = "custom"
 label = "{icon}\nShort"
@@ -47,7 +47,7 @@ status = "test -e $XDG_RUNTIME_DIR/fnstrip-timer-break"
 warn = 80
 alert = 95
 
-[[extras]]
+[[button]]
 icon = "custom"
 label = "{icon}\nLong"
 source_command = "sh ~/.config/fnstrip/rows/timer.sh long-break 15"
@@ -58,13 +58,13 @@ status = "test -e $XDG_RUNTIME_DIR/fnstrip-timer-long-break"
 warn = 80
 alert = 95
 
-[[extras]]
+[[button]]
 # All three.
 icon = "custom"
 label = "Reset\ntimers"
 command = "sh ~/.config/fnstrip/rows/timer.sh focus 25 reset; sh ~/.config/fnstrip/rows/timer.sh break 5 reset; sh ~/.config/fnstrip/rows/timer.sh long-break 15 reset"
 
-[[extras]]
+[[button]]
 # How many focus timers you finished today, and how long that was. A tap changes it to this week
 # (from Monday), and back. One you reset before its end doesn't count.
 icon = "custom"
@@ -74,7 +74,7 @@ text1 = "{done} done"
 text2 = "{time}"
 command = "sh ~/.config/fnstrip/rows/timer.sh focus view"
 
-[[extras]]
+[[button]]
 # Three more timers, to set as you like: focus/01-timers.toml.
 icon = "custom"
 label = "Timers ›"

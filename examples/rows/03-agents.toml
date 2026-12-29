@@ -11,7 +11,7 @@
 
 title = "AI agents"
 
-[[extras]]
+[[button]]
 # The 5-hour limit, then the weekly one.
 icon = "custom"
 side = "left"
@@ -26,7 +26,7 @@ alert = 95
 stale = "45m"
 opens = "agents/claude"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 label = "Codex"
@@ -40,7 +40,7 @@ alert = 95
 stale = "45m"
 opens = "agents/codex"
 
-[[extras]]
+[[button]]
 # Only a weekly limit.
 icon = "custom"
 side = "left"
@@ -53,13 +53,13 @@ alert = 95
 stale = "45m"
 opens = "agents/antigravity"
 
-[[extras]]
+[[button]]
 # Your default agent, in a new terminal.
 icon = "custom"
 label = "New\nagent"
 command = "systemd-run --user --collect omarchy-agent"
 
-[[extras]]
+[[button]]
 # Omarchy's Agents panel, with all of them.
 icon = "custom"
 label = "Agents\npanel"
@@ -72,7 +72,7 @@ command = "omarchy-shell shell toggle omarchy.agents"
 # cursor, opencode, grok, kimi, qwen, ollama and openrouter. A tap opens the Agents panel; for a row
 # of its own, copy agents/02-codex.toml, and use opens = "agents/NAME" in place of the command.
 #
-# [[extras]]
+# [[button]]
 # icon = "custom"
 # side = "left"
 # label = "Copilot"
@@ -91,7 +91,7 @@ command = "omarchy-shell shell toggle omarchy.agents"
 # Without Omarchy, these read what the tools themselves leave on your computer. Put them in place of
 # the buttons above, and leave out the two that open Omarchy's own things. Tried with Claude Code.
 #
-# [[extras]]
+# [[button]]
 # # Claude Code: the 5-hour limit, then the weekly one (it gives them on its subscription plans).
 # # It hands them to its status line command, which has to keep a copy. In ~/.claude/settings.json:
 # #   "statusLine": {
@@ -114,7 +114,7 @@ command = "omarchy-shell shell toggle omarchy.agents"
 # stale = "15m"
 # opens = "agents/claude"
 #
-# [[extras]]
+# [[button]]
 # # Codex: its shorter limit, then the longer one, from the newest session's log. Nothing to
 # # set up, but it's only as new as your last Codex message. The log's format isn't a promise:
 # # a new version of Codex may change it.
@@ -130,7 +130,7 @@ command = "omarchy-shell shell toggle omarchy.agents"
 # warn = 75
 # alert = 95
 #
-# [[extras]]
+# [[button]]
 # # Antigravity: this conversation's context, then the weekly quota (it reports what's left, so
 # # `invert` turns that into what's used). In ~/.gemini/antigravity-cli/settings.json:
 # #   "statusLine": {

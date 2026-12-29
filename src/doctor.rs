@@ -42,6 +42,9 @@ const T1_MACS: [&str; 4] = [
     "MacBookPro14,3",
 ];
 const GNOME_POWER: &str = "org.gnome.settings-daemon.plugins.power";
+const RELEASES_URL: &str = "https://github.com/acmccubbin/fnstrip/releases";
+/// Why `[[extras]]` became `[[button]]`.
+const BUTTON_URL: &str = "https://www.mccubbin.info/fnstrip/#button-name";
 const HELP_URL: &str = "https://github.com/acmccubbin/fnstrip/blob/main/TROUBLESHOOTING.md";
 /// What a graphical login starts, and what `t1-touchbar.service` stops with.
 const SESSION_TARGET: &str = "graphical-session.target";
@@ -1009,6 +1012,8 @@ fn check_config(machine: &Machine, given: Option<&Path>) -> (Vec<Finding>, Confi
             .map(|ConfigError { line, message }| problem(format!("line {line}: {message}"))),
     );
     if !own {
+        findings.extend(old_buttons(&[path]));
+        findings.extend(maybe_newer(problems.iter().map(|known| &known.message)));
         return (findings, config);
     }
     let missing = crate::new_config::missing(&text);
@@ -1020,13 +1025,47 @@ fn check_config(machine: &Machine, given: Option<&Path>) -> (Vec<Finding>, Confi
         )));
     }
     let (config, problems) = Config::read();
+    let rows = config.rows.iter().chain(&config.menu_file);
+    let files: Vec<PathBuf> = std::iter::once(path.clone())
+        .chain(rows.map(|row| row.file.clone()))
+        .collect();
     let known = problems.iter().filter(|known| {
         // The lines above, but not a button that opens no row.
         known.path != path || !known.message.starts_with("line ")
     });
     let known: Vec<FileProblem> = known.cloned().collect();
     findings.extend(check_rows(&config, &known));
+    findings.extend(old_buttons(&files));
+    findings.extend(maybe_newer(problems.iter().map(|known| &known.message)));
     (findings, config)
+}
+
+/// Which of the files have the older name for a button. Nothing's wrong with that.
+fn old_buttons(files: &[PathBuf]) -> Option<Finding> {
+    let old = files
+        .iter()
+        .filter(|file| fs::read_to_string(file).is_ok_and(|text| config::has_old_buttons(&text)));
+    let files = match old.count() {
+        0 => return None,
+        1 => "1 file has".to_owned(),
+        count => format!("{count} files have"),
+    };
+    Some(good(format!(
+        "{files} [[extras]], the older name of [[button]]. It still works; fnstrip --new-config \
+         changes it in a copy. Why: {BUTTON_URL}"
+    )))
+}
+
+/// Where to get a newer fnstrip, if a mistake may come from not having it.
+fn maybe_newer<'a>(mut messages: impl Iterator<Item = &'a String>) -> Option<Finding> {
+    messages
+        .any(|message| message.contains(config::MAYBE_NEWER))
+        .then(|| {
+            note(format!(
+                "a file made for a newer fnstrip? This is {}; the newest: {RELEASES_URL}",
+                crate::VERSION
+            ))
+        })
 }
 
 /// The rows beside the config, in order, and what's wrong in them.

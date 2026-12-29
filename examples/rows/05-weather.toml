@@ -15,7 +15,7 @@
 
 title = "Weather"
 
-[[extras]]
+[[button]]
 # Now, and how it feels. A tap shows the coming hours, wind and sun: weather/01-hours.toml.
 icon = "custom"
 side = "left"
@@ -26,7 +26,7 @@ text1 = "{temperature}"
 text2 = "feels {feels}"
 opens = "weather/hours"
 
-[[extras]]
+[[button]]
 # Seven days: the high and the low, and beside the name the chance of rain or snow, from 20%.
 # A tap opens the whole forecast.
 icon = "custom"
@@ -38,7 +38,7 @@ text1 = "{day1.name} {day1.rain}"
 text2 = "{day1.high} / {day1.low}"
 command = "sh ~/.config/fnstrip/rows/weather.sh open"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 image = "{day2.icon}"
@@ -48,7 +48,7 @@ text1 = "{day2.name} {day2.rain}"
 text2 = "{day2.high} / {day2.low}"
 command = "sh ~/.config/fnstrip/rows/weather.sh open"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 image = "{day3.icon}"
@@ -58,7 +58,7 @@ text1 = "{day3.name} {day3.rain}"
 text2 = "{day3.high} / {day3.low}"
 command = "sh ~/.config/fnstrip/rows/weather.sh open"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 image = "{day4.icon}"
@@ -68,7 +68,7 @@ text1 = "{day4.name} {day4.rain}"
 text2 = "{day4.high} / {day4.low}"
 command = "sh ~/.config/fnstrip/rows/weather.sh open"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 image = "{day5.icon}"
@@ -78,7 +78,7 @@ text1 = "{day5.name} {day5.rain}"
 text2 = "{day5.high} / {day5.low}"
 command = "sh ~/.config/fnstrip/rows/weather.sh open"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 image = "{day6.icon}"
@@ -88,7 +88,7 @@ text1 = "{day6.name} {day6.rain}"
 text2 = "{day6.high} / {day6.low}"
 command = "sh ~/.config/fnstrip/rows/weather.sh open"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 image = "{day7.icon}"
@@ -98,7 +98,7 @@ text1 = "{day7.name} {day7.rain}"
 text2 = "{day7.high} / {day7.low}"
 command = "sh ~/.config/fnstrip/rows/weather.sh open"
 
-[[extras]]
+[[button]]
 # Your town. A tap asks for another.
 icon = "custom"
 source_command = "sh ~/.config/fnstrip/rows/weather.sh"
@@ -111,7 +111,7 @@ command = "sh ~/.config/fnstrip/rows/weather.sh place"
 #
 # Five days: delete the last two of the seven. There's room for one more button now, such as:
 #
-# [[extras]]
+# [[button]]
 # # How likely rain is in the next hour, and in three.
 # icon = "custom"
 # source_command = "sh ~/.config/fnstrip/rows/weather.sh"

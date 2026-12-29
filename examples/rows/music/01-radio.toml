@@ -12,7 +12,7 @@
 
 title = "Radio"
 
-[[extras]]
+[[button]]
 # Ambient and downtempo. SomaFM lives on its listeners' support: somafm.com.
 icon = "custom"
 side = "left"
@@ -20,21 +20,21 @@ label = "Groove\nSalad"
 command = "sh ~/.config/fnstrip/rows/radio.sh 'Groove Salad' https://somafm.com/groovesalad.pls"
 status = "grep -qsx 'Groove Salad' $XDG_RUNTIME_DIR/fnstrip-radio"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 label = "Drone\nZone"
 command = "sh ~/.config/fnstrip/rows/radio.sh 'Drone Zone' https://somafm.com/dronezone.pls"
 status = "grep -qsx 'Drone Zone' $XDG_RUNTIME_DIR/fnstrip-radio"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 label = "Secret\nAgent"
 command = "sh ~/.config/fnstrip/rows/radio.sh 'Secret Agent' https://somafm.com/secretagent.pls"
 status = "grep -qsx 'Secret Agent' $XDG_RUNTIME_DIR/fnstrip-radio"
 
-[[extras]]
+[[button]]
 # News.
 icon = "custom"
 side = "left"
@@ -42,7 +42,7 @@ label = "BBC\nWorld"
 command = "sh ~/.config/fnstrip/rows/radio.sh 'BBC World Service' http://stream.live.vc.bbcmedia.co.uk/bbc_world_service"
 status = "grep -qsx 'BBC World Service' $XDG_RUNTIME_DIR/fnstrip-radio"
 
-[[extras]]
+[[button]]
 # Jazz.
 icon = "custom"
 side = "left"
@@ -50,7 +50,7 @@ label = "Jazz24\nSeattle"
 command = "sh ~/.config/fnstrip/rows/radio.sh 'Jazz24' https://knkx-live-a.edge.audiocdn.com/6285_256k"
 status = "grep -qsx 'Jazz24' $XDG_RUNTIME_DIR/fnstrip-radio"
 
-[[extras]]
+[[button]]
 # Classical.
 icon = "custom"
 side = "left"
@@ -58,7 +58,7 @@ label = "WQXR\nNew York"
 command = "sh ~/.config/fnstrip/rows/radio.sh 'WQXR' https://stream.wqxr.org/wqxr"
 status = "grep -qsx 'WQXR' $XDG_RUNTIME_DIR/fnstrip-radio"
 
-[[extras]]
+[[button]]
 # For what plays in Spotify, a browser or another player, see 02-music.toml.
 icon = "custom"
 label = "{icon}"
@@ -74,7 +74,7 @@ status = "test -e $XDG_RUNTIME_DIR/fnstrip-radio"
 # plays. There's room for three more buttons here (a row holds 10), or make another row. To use one
 # of these, take the "# " off its lines:
 #
-# [[extras]]
+# [[button]]
 # icon = "custom"
 # side = "left"
 # label = "Radio\nParadise"
@@ -83,7 +83,7 @@ status = "test -e $XDG_RUNTIME_DIR/fnstrip-radio"
 #
 # A folder of your own music, shuffled. MPV sets options for mpv; --volume=60 is another.
 #
-# [[extras]]
+# [[button]]
 # icon = "custom"
 # side = "left"
 # label = "My\nmusic"

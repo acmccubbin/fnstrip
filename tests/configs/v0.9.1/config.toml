@@ -1,0 +1,18 @@
+# What 0.9.1 added: [[button]], also beside [[extras]], and names for the bar's own rows.
+double_tap = "extras"
+
+[[button]]
+icon = "cpu"
+opens = "extras"
+
+[[button]]
+icon = "mem"
+opens = "controls"
+
+[[extras]]
+icon = "disk"
+opens = "function"
+
+[[button]]
+icon = "net"
+opens = "main"

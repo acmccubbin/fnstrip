@@ -5,55 +5,55 @@
 
 title = "Apps"
 
-[[extras]]
+[[button]]
 # Your default browser.
 icon = "custom"
 side = "left"
 label = "Browser"
 command = "systemd-run --user --quiet --collect omarchy-launch-browser"
 
-[[extras]]
+[[button]]
 # Your home folder; any other folder works too.
 icon = "custom"
 side = "left"
 label = "Files"
 command = 'systemd-run --user --quiet --collect xdg-open "$HOME"'
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 label = "Terminal"
 command = "systemd-run --user --quiet --collect xdg-terminal-exec"
 
-[[extras]]
+[[button]]
 # The one you chose in Omarchy.
 icon = "custom"
 side = "left"
 label = "Editor"
 command = "systemd-run --user --quiet --collect omarchy-launch-editor"
 
-[[extras]]
+[[button]]
 # Spotify, or its web page if it isn't installed. If it's open already, this goes to it.
 icon = "custom"
 side = "left"
 label = "Music"
 command = "systemd-run --user --quiet --collect omarchy-launch-spotify"
 
-[[extras]]
+[[button]]
 # Signal. If it isn't installed, Omarchy offers to.
 icon = "custom"
 side = "left"
 label = "Chat"
 command = "systemd-run --user --quiet --collect omarchy-launch-signal"
 
-[[extras]]
+[[button]]
 # Your default mail app.
 icon = "custom"
 side = "left"
 label = "Mail"
 command = "systemd-run --user --quiet --collect xdg-open mailto:"
 
-[[extras]]
+[[button]]
 # A web page in a window of its own. If it's open already, this goes to it.
 icon = "custom"
 side = "left"
@@ -65,7 +65,7 @@ command = "systemd-run --user --quiet --collect omarchy-launch-or-focus-webapp C
 # Copy one of these, and put in your app's name as you'd type it in a terminal. It tells you if the
 # app isn't there, where the ones above would do nothing.
 #
-# [[extras]]
+# [[button]]
 # icon = "custom"
 # side = "left"
 # label = "Photos"

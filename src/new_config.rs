@@ -1,6 +1,6 @@
 //! `fnstrip --new-config`: a copy of your config folder whose `config.toml` also has the
 //! settings that yours doesn't mention, each explained, commented out and at its default. (An
-//! active one would keep today's default for good.)
+//! active one would keep today's default for good.) In its files, `[[extras]]` becomes `[[button]]`.
 //!
 //! Your folder is only read. The copy is written beside it, read back with the renderer's own
 //! parser, and offered only if both mean the same. Swapping them is up to you.
@@ -30,7 +30,16 @@ const EXAMPLES: [&str; 10] = [
     "apps",
     "home",
 ];
-const EXAMPLES_PAGE: &str = "https://github.com/acmccubbin/fnstrip/tree/main/examples/rows";
+
+/// Those that go with this version: newer ones may need a newer fnstrip.
+fn examples_page() -> String {
+    let version = if crate::DEVELOPMENT {
+        "main".to_owned()
+    } else {
+        format!("v{}", crate::VERSION)
+    };
+    format!("https://github.com/acmccubbin/fnstrip/tree/{version}/examples/rows")
+}
 
 /// The settings that `text`, a `config.toml`, says nothing about, not even in a comment.
 pub(crate) fn missing(text: &str) -> Vec<&'static str> {
@@ -55,7 +64,7 @@ pub(crate) fn missing(text: &str) -> Vec<&'static str> {
 /// What the default config's comments say about a setting, as comments.
 fn explanation(name: &str) -> String {
     let (start, end) = if name == COLOURS {
-        (format!("# {name}:"), "# [[extras]]")
+        (format!("# {name}:"), "# [[button]]")
     } else {
         (format!("# {name} = "), "#")
     };
@@ -135,6 +144,36 @@ fn copy_folder(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The row files below `folder` that have the older name for a button. Not links: what they
+/// lead to isn't in the copy.
+fn old_rows(folder: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let (path, kind) = (entry.path(), entry.file_type());
+        if kind.as_ref().is_ok_and(fs::FileType::is_dir) {
+            found.extend(old_rows(&path));
+        } else if kind.is_ok_and(|kind| kind.is_file())
+            && path.extension().is_some_and(|end| end == "toml")
+            && fs::read_to_string(&path).is_ok_and(|text| config::has_old_buttons(&text))
+        {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// Writes the newer name into the rows of the copy, which may be read-only.
+fn rename_buttons(rows: &Path) -> io::Result<()> {
+    for path in old_rows(rows) {
+        let text = config::with_new_buttons(&fs::read_to_string(&path)?);
+        let permissions = fs::metadata(&path)?.permissions();
+        fs::remove_file(&path)?;
+        fs::write(&path, text)?;
+        fs::set_permissions(&path, permissions)?;
+    }
+    Ok(())
+}
+
 /// What the config in `directory` means, and what's wrong in it, whichever folder it's in and
 /// whatever line it's on.
 fn meaning(directory: &Path) -> (Config, Vec<String>) {
@@ -178,7 +217,8 @@ fn write(old: &Path, new: &Path, text: &str) -> Result<(), String> {
     let written = copy_folder(old, new)
         .and_then(|()| {
             // A new file even if yours is a link: writing through it would change yours.
-            fs::remove_file(&config)
+            rename_buttons(&new.join("rows"))
+                .and_then(|()| fs::remove_file(&config))
                 .and_then(|()| fs::write(&config, text))
                 .and_then(|()| fs::metadata(old.join("config.toml")))
                 .and_then(|data| fs::set_permissions(&config, data.permissions()))
@@ -257,6 +297,43 @@ pub fn run(folder: Option<&Path>) -> Result<String, String> {
     make(&path, folder, &today())
 }
 
+/// How to compare the copy in `new` with the folder of `path`, and to swap the two.
+fn changing_over(path: &Path, new: &Path, rows_differ: bool, date: &str) -> String {
+    let old = path.parent().unwrap_or(path);
+    let mut told = String::new();
+    let config_file = |folder: &Path| shown(&folder.join("config.toml"));
+    let _ = write!(
+        told,
+        "\nTo see what's new:\n  {}\n",
+        if rows_differ {
+            format!("diff -r {} {}", shown(old), shown(new))
+        } else {
+            format!("diff {} {}", config_file(old), config_file(new))
+        }
+    );
+    let is_link = |path: &Path| fs::symlink_metadata(path).is_ok_and(|data| data.is_symlink());
+    if is_link(old) || is_link(path) {
+        // A swap would leave the place it leads to, such as a folder of dotfiles, behind.
+        let _ = write!(
+            told,
+            "\nYour config is a link, so rather than swap the folders, copy the file to where it \
+             leads:\n  cp {} {}\n  fnstrip --restart",
+            config_file(new),
+            config_file(old)
+        );
+    } else {
+        let _ = write!(
+            told,
+            "\nTo change over, keeping the old one:\n  mv {} {}\n  mv {} {}\n  fnstrip --restart",
+            shown(old),
+            shown(&old_name(old, date)),
+            shown(new),
+            shown(old)
+        );
+    }
+    told
+}
+
 fn make(path: &Path, folder: Option<&Path>, date: &str) -> Result<String, String> {
     let old = path.parent().ok_or("no config folder")?;
     let text = match fs::read_to_string(path) {
@@ -271,7 +348,10 @@ fn make(path: &Path, folder: Option<&Path>, date: &str) -> Result<String, String
         Err(error) => return Err(format!("{}: {error}", path.display())),
     };
     let names = missing(&text);
-    if names.is_empty() {
+    let old_config = config::has_old_buttons(&text);
+    let rows = old_rows(&old.join("rows")).len();
+    let renamed = rows + usize::from(old_config);
+    if names.is_empty() && renamed == 0 {
         return Ok(format!(
             "{} has every setting there is, so there's nothing to add, and nothing was written.",
             shown(path)
@@ -295,22 +375,43 @@ fn make(path: &Path, folder: Option<&Path>, date: &str) -> Result<String, String
     if inside {
         return Err("the new folder can't be inside your config folder".to_owned());
     }
-    write(old, &new, &with_settings(&text, &names))?;
+    let mut text = if old_config {
+        config::with_new_buttons(&text)
+    } else {
+        text
+    };
+    if !names.is_empty() {
+        text = with_settings(&text, &names);
+    }
+    write(old, &new, &text)?;
 
     let (config, problems) = meaning(&new);
+    let count = |count: usize, what: &str| {
+        let end = if count == 1 { "" } else { "s" };
+        format!("{count} {what}{end}")
+    };
     let mut told = format!(
-        "Wrote {}: a copy of {}, with {} added to config.toml.\n\
-         They're explained, and commented out, so for now the copy means exactly the same (checked). \
-         Your own folder is as it was.\n\n  {}\n",
+        "Wrote {}: a copy of {}, which means exactly the same (checked). Your own folder is as it \
+         was.\n",
         shown(&new),
-        shown(old),
-        if names.len() == 1 {
-            "1 setting".to_owned()
-        } else {
-            format!("{} settings", names.len())
-        },
-        names.join(", ")
+        shown(old)
     );
+    if !names.is_empty() {
+        let _ = write!(
+            told,
+            "\nAdded to config.toml, explained and commented out: {}\n  {}\n",
+            count(names.len(), "setting"),
+            names.join(", ")
+        );
+    }
+    if renamed > 0 {
+        let _ = write!(
+            told,
+            "\n[[extras]] is now [[button]], its newer name, in {}. Both work, but fnstrip 0.9.0 and \
+             older only\nknow [[extras]]: keep your old folder if you may go back to one.\n",
+            count(renamed, "file")
+        );
+    }
     if !problems.is_empty() {
         told.push_str(
             "\nYour config has mistakes, and so has the copy: fnstrip --check lists them.\n",
@@ -320,37 +421,12 @@ fn make(path: &Path, folder: Option<&Path>, date: &str) -> Result<String, String
     if !examples.is_empty() {
         let _ = write!(
             told,
-            "\nExample rows you don't have: {}\n  {EXAMPLES_PAGE}\n",
-            examples.join(", ")
+            "\nExample rows you don't have: {}\n  {}\n",
+            examples.join(", "),
+            examples_page()
         );
     }
-    let config_file = |folder: &Path| shown(&folder.join("config.toml"));
-    let _ = write!(
-        told,
-        "\nTo see what's new:\n  diff {} {}\n",
-        config_file(old),
-        config_file(&new)
-    );
-    let is_link = |path: &Path| fs::symlink_metadata(path).is_ok_and(|data| data.is_symlink());
-    if is_link(old) || is_link(path) {
-        // A swap would leave the place it leads to, such as a folder of dotfiles, behind.
-        let _ = write!(
-            told,
-            "\nYour config is a link, so rather than swap the folders, copy the file to where it \
-             leads:\n  cp {} {}\n  fnstrip --restart",
-            config_file(&new),
-            config_file(old)
-        );
-    } else {
-        let _ = write!(
-            told,
-            "\nTo change over, keeping the old one:\n  mv {} {}\n  mv {} {}\n  fnstrip --restart",
-            shown(old),
-            shown(&old_name(old, date)),
-            shown(&new),
-            shown(old)
-        );
-    }
+    told.push_str(&changing_over(path, &new, rows > 0, date));
     Ok(told)
 }
 
@@ -519,6 +595,8 @@ mod tests {
         let told = make(&path, None, "2026-12-28").unwrap();
         assert!(told.contains("fnstrip-old-2026-12-28\n"), "{told}");
         assert!(told.contains("has mistakes"), "{told}");
+        assert!(told.contains("newer name, in 2 files"), "{told}");
+        assert!(told.contains("diff -r"), "{told}");
         assert!(
             !told.contains("music,") && told.contains("weather"),
             "{told}"
@@ -528,12 +606,14 @@ mod tests {
         assert_eq!(copied.len(), before.len());
         for (was, is) in before.iter().zip(&copied) {
             assert_eq!(was.0, is.0);
-            assert_eq!(
-                was.1 == is.1,
-                was.0 != Path::new("config.toml"),
-                "{:?}",
-                was.0
-            );
+            if was.0 != Path::new("config.toml") {
+                assert_eq!(
+                    was.1.replace("[[extras]]", "[[button]]"),
+                    is.1,
+                    "{:?}",
+                    was.0
+                );
+            }
         }
         let mode = fs::metadata(new.join("rows/music.sh"))
             .unwrap()
@@ -577,6 +657,65 @@ mod tests {
         );
         assert_eq!(fs::read_to_string(&dotfile).unwrap(), "theme = \"mono\"\n");
         assert!(base.join("fnstrip-new/config.toml").is_file());
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// The configs of past releases, with the newer name for their buttons.
+    #[test]
+    fn buttons_get_their_newer_name_and_mean_the_same() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/configs");
+        let mut changed = 0;
+        for file in old_rows(&folder) {
+            let old = fs::read_to_string(&file).unwrap();
+            let new = config::with_new_buttons(&old);
+            assert!(!config::has_old_buttons(&new), "{file:?}");
+            assert_eq!(Config::parse(&old), Config::parse(&new), "{file:?}");
+            changed += 1;
+        }
+        assert!(changed > 8, "{changed}");
+    }
+
+    /// A config with every setting is still copied for the name; a read-only row is changed
+    /// too, and a linked one, which leads to a file of yours, isn't.
+    #[test]
+    fn a_name_alone_is_enough_for_a_copy_and_links_are_left_alone() {
+        let base = folder("names");
+        let old = base.join("fnstrip");
+        let path = old.join("config.toml");
+        let button = "[[extras]]\nicon = \"cpu\"\n";
+        fs::write(
+            &path,
+            DEFAULT_CONFIG.replace("\n[[button]]", "\n[[extras]]"),
+        )
+        .unwrap();
+        fs::write(base.join("shared.toml"), button).unwrap();
+        symlink("../../shared.toml", old.join("rows/linked.toml")).unwrap();
+        let locked = old.join("rows/locked.toml");
+        fs::write(&locked, button).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o440)).unwrap();
+        let before = contents(&base);
+
+        let told = make(&path, None, "2026-12-29").unwrap();
+        assert!(
+            told.contains("in 2 files") && !told.contains("Added"),
+            "{told}"
+        );
+        let new = base.join("fnstrip-new");
+        assert_eq!(
+            fs::read_to_string(new.join("config.toml")).unwrap(),
+            DEFAULT_CONFIG
+        );
+        let row = new.join("rows/locked.toml");
+        assert!(fs::read_to_string(&row).unwrap().starts_with("[[button]]"));
+        assert_eq!(
+            fs::metadata(&row).unwrap().permissions().mode() & 0o777,
+            0o440
+        );
+        let after: Vec<_> = contents(&base)
+            .into_iter()
+            .filter(|(path, _)| !path.starts_with("fnstrip-new"))
+            .collect();
+        assert_eq!(after, before);
         fs::remove_dir_all(&base).unwrap();
     }
 

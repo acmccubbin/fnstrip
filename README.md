@@ -127,17 +127,21 @@ try them in your browser first. To get them all:
 # Keep a copy of your config
 cp -a ~/.config/fnstrip ~/fnstrip-backup
 
-# Get the examples, without replacing any file of yours
-curl -L https://github.com/acmccubbin/fnstrip/archive/refs/heads/main.tar.gz | tar xz
+# Get the examples for your version, without replacing any file of yours
+V=$(~/.local/bin/fnstrip --version | awk 'NR==1{print $2}')
+curl -fL https://github.com/acmccubbin/fnstrip/archive/refs/tags/v$V.tar.gz | tar xz
 mkdir -p ~/.config/fnstrip/rows
-cp -rn fnstrip-main/examples/rows/. ~/.config/fnstrip/rows/
+cp -rn fnstrip-$V/examples/rows/. ~/.config/fnstrip/rows/
 ```
+
+Took a single file from GitHub instead, or got one from someone? If the bar says `unknown section [[button]]`, your fnstrip is older than the file:
+[why, and what to do](TROUBLESHOOTING.md#unknown-section-button). (Built fnstrip from source? The examples are in its folder.)
 
 - **Restart.** fnstrip notices the new files, and its About page opens on the bar. Tap **Restart** there.
 - **Look around.** Double-tap Fn and hold for the menu, and tap a row.
 - **Change something.** Open a file in `~/.config/fnstrip/rows/` in any editor: it says what its lines do.
   Save, and tap Restart again.
-- **Make it your own.** Copy the `[[extras]]` blocks you like into a file of yours, such as `01-mine.toml`,
+- **Make it your own.** Copy the `[[button]]` blocks you like into a file of yours, such as `01-mine.toml`,
   and delete the files you don't need. The menu follows.
 
 If something looks empty, `fnstrip --check` says which button, and why: often it's a program you don't
@@ -219,7 +223,7 @@ your finger (by itself on Hyprland only). `dark_with_screen` and `touch_activity
 what to do if yours is different.
 
 After 60 seconds without a key, the trackpad or a touch, the bar dims to 40% until you use one of them again (on Hyprland; other desktops need the
-same protocol, see [COMPATIBILITY.md](COMPATIBILITY.md#6-the-bar-dims-when-nobodys-there)). In `config.toml`, above the first `[[extras]]`: `dim_after = "5m"` or
+same protocol, see [COMPATIBILITY.md](COMPATIBILITY.md#6-the-bar-dims-when-nobodys-there)). In `config.toml`, above the first `[[button]]`: `dim_after = "5m"` or
 `"off"`, `dim_brightness = 20`, and `bar_brightness = 70` for how bright it is in use. The Touch Bar has no brightness that fnstrip can set, so it draws
 darker colours: on an OLED, that's less light and less wear.
 
@@ -261,7 +265,8 @@ example rows included) before you use it.
 
 **New settings since you made your config?** A setting you don't have is at its default, so nothing breaks, but you may
 not know it's there. This copies your config folder to `~/.config/fnstrip-new`, and adds the settings yours doesn't have,
-explained and commented out:
+explained and commented out. In the copy, `[[extras]]` becomes `[[button]]`, its newer name
+([both work](TROUBLESHOOTING.md#unknown-section-button)):
 
 ```sh
 fnstrip --new-config
@@ -276,8 +281,9 @@ fnstrip --row radio
 fnstrip --row
 ```
 
-The first shows the row called `radio` (from `rows/radio.toml`) until you tap Fn, as if a button had opened it. `main` is the row in
-`config.toml`, `menu` is the menu, and a subrow is `agents/claude`. Without a name, it leaves the row that shows. It prints nothing if it
+The first shows the row called `radio` (from `rows/radio.toml`) until you tap Fn, as if a button had opened it. A subrow is
+`agents/claude`. The bar's own rows have names too: `extras` (your buttons in `config.toml`; `main` is the same), `controls` (brightness and volume),
+`function` (Esc and F1 to F12) and `menu`. They work in a button's `opens` as well. Without a name, `--row` leaves the row that shows. It prints nothing if it
 worked; otherwise it says why, and exits 1. On a locked bar it does nothing. In Omarchy, for example, this shows it with a key, in
 `~/.config/hypr/bindings.lua` (not tried yet): `o.bind("SUPER + F9", "Radio row", "fnstrip --row radio")`
 

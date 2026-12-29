@@ -6,7 +6,7 @@
 
 title = "Codex"
 
-[[extras]]
+[[button]]
 # The shorter limit, then the longer one. A tap opens the usage page.
 icon = "custom"
 side = "left"
@@ -21,7 +21,7 @@ warn = 75
 alert = 95
 command = "systemd-run --user --collect xdg-open https://chatgpt.com/codex/settings/usage"
 
-[[extras]]
+[[button]]
 # A tap opens the Agents panel, with more.
 icon = "custom"
 side = "left"
@@ -32,7 +32,7 @@ text1 = "{todayPrompts} prompts"
 text2 = "{todaySessions} sessions"
 command = "omarchy-shell shell toggle omarchy.agents"
 
-[[extras]]
+[[button]]
 icon = "custom"
 side = "left"
 label = "In all"
@@ -42,12 +42,12 @@ text1 = "{totalPrompts} prompts"
 text2 = "{totalSessions} sessions"
 command = "omarchy-shell shell toggle omarchy.agents"
 
-[[extras]]
+[[button]]
 icon = "custom"
 label = "New\nsession"
 command = "systemd-run --user --collect omarchy-agent --agent codex"
 
-[[extras]]
+[[button]]
 # On from where you were last.
 icon = "custom"
 label = "Continue"

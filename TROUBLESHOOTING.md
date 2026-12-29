@@ -34,6 +34,7 @@ fnstrip's author hasn't tried one, it says so.
 - [Fn does nothing](#fn-does-nothing)
 - [The F-keys stay after Page Down or forward delete](#the-f-keys-stay-after-page-down-or-forward-delete)
 - [A button does nothing, but its command works in a terminal](#a-button-does-nothing-but-its-command-works-in-a-terminal)
+- [Unknown section `[[button]]`](#unknown-section-button)
 - [The fingerprint reader stops working](#the-fingerprint-reader-stops-working)
 - [Holding Esc doesn't work](#holding-esc-doesnt-work)
 - [The bar doesn't lock with the screen, or stays locked](#the-bar-doesnt-lock-with-the-screen-or-stays-locked)
@@ -125,7 +126,7 @@ Omarchy; [80](https://github.com/standardagents/t1bridge/pull/80) is similar, on
 
 Tap Fn to go back to your row. Held by itself for a second, Fn makes the F-keys stay, and used with a key it shouldn't.
 fnstrip asks your desktop whether a key was pressed; `fnstrip --check` says, under "Screen", if yours can't tell. Then put
-`fn_hold = "back"` in `~/.config/fnstrip/config.toml`, above the first `[[extras]]`, and restart fnstrip.
+`fn_hold = "back"` in `~/.config/fnstrip/config.toml`, above the first `[[button]]`, and restart fnstrip.
 
 The other way round, if they don't stay: don't touch the trackpad or move the mouse while you hold Fn. That's input too.
 
@@ -175,6 +176,18 @@ the service:
 Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
 ```
 
+## Unknown section `[[button]]`
+
+The file is newer than your fnstrip. Up to 0.9.0, each button in a config file started with `[[extras]]`. Since then it's
+`[[button]]`, because that's what it is: one button, and in a row file it isn't even in the extras row. An older fnstrip doesn't know
+the newer name, and leaves out those buttons. Either:
+
+- [update fnstrip](https://github.com/acmccubbin/fnstrip/releases), or
+- write `[[extras]]` in place of `[[button]]` in that file.
+
+**Your own files have `[[extras]]`?** They keep working, and there's no plan to change that. Use `[[button]]` for new ones. To change
+over, `fnstrip --new-config` writes a copy of your config folder with the newer name, and says how to swap the two.
+
 ## The fingerprint reader stops working
 
 If it worked for a while and then not at all, it may be a limit that T1Bridge's users have run into: after about 68
@@ -209,7 +222,7 @@ While the screen is locked, the bar shows a padlock. `fnstrip --check` says, und
 
 - **Hyprland:** it's asked directly, whichever lock screen you use. Older versions can't say (0.57 can).
 - **logind:** some desktops tell it when they lock. Many lock screens don't, and then the bar never locks. Set
-  `locked_status` in `~/.config/fnstrip/config.toml`, above the first `[[extras]]`, to a command that exits 0 while
+  `locked_status` in `~/.config/fnstrip/config.toml`, above the first `[[button]]`, to a command that exits 0 while
   the screen is locked, such as `locked_status = "pidof -q swaylock"`, and restart fnstrip.
 - **locked_status:** your command. If the bar stays locked, try it in a terminal: `echo $?` right after it should
   show 1 while the screen isn't locked.
