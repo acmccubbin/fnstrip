@@ -400,6 +400,10 @@ testing.
 
 ## Contributing
 
+fnstrip is a personal project, made with care for my own Mac and shared freely in case it's useful on yours. Questions and
+ideas are welcome. Replies can take a while, and I may pass on a feature I can't test or wouldn't use, to keep this
+small enough to look after. If you'd like to take it further, please do: forks are encouraged.
+
 Reports from other T1 models are the most useful help: see [CONTRIBUTING.md](CONTRIBUTING.md).
 Security problems: [SECURITY.md](SECURITY.md).
 
